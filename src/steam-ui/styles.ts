@@ -32,6 +32,11 @@ export const STYLES = `
 .flt.embedded { height:auto; overflow:visible; background:transparent; }
 .flt.embedded .body { flex:none; overflow:visible; padding:8px 0 24px; }
 .flt.embedded .footer { margin-top:8px; background:none; }
+/* The page with a controller (Big Picture, Game Mode): Steam's button bar covers the bottom of the
+   window, so the list ends above it, on a solid strip behind the bar. A margin wherever a game is
+   scrolled to keeps part of the games around it in view, a sign that the list goes on. */
+.flt.gamepad:not(.embedded) { border-bottom:var(--basicui-footer-height, 42px) solid #000; }
+.flt.gamepad:not(.embedded) .body { scroll-padding:48px 0; }
 .flt .muted { color:var(--muted); }
 .flt .spacer { flex:1; }
 

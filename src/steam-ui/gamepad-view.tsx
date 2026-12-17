@@ -35,6 +35,7 @@ export function Tile({
 	latest,
 	played,
 	reason,
+	onOpen,
 }: {
 	appid: number;
 	name: string;
@@ -45,9 +46,18 @@ export function Tile({
 	latest?: string; // the date the newest copy joined
 	played?: string; // the signed-in user's playtime
 	reason?: string | null; // why it can't be borrowed
+	onOpen?: (appid: number) => void; // called before the game's library page opens
 }) {
 	return (
-		<Focusable className={`tile${reason ? ' excluded' : ''}`} onActivate={() => openLibraryApp(appid)} onOKActionDescription="Open">
+		<Focusable
+			className={`tile${reason ? ' excluded' : ''}`}
+			data-appid={appid}
+			onActivate={() => {
+				onOpen?.(appid);
+				openLibraryApp(appid);
+			}}
+			onOKActionDescription="Open"
+		>
 			<Poster appid={appid} name={name} />
 			{isNew && <span className="t-new">New</span>}
 			<span className="t-copies">

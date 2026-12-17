@@ -8,6 +8,7 @@ import {
 	DialogCheckbox,
 	Dropdown,
 	Focusable,
+	focusRingClasses,
 	Menu,
 	MenuItem,
 	showContextMenu,
@@ -24,7 +25,7 @@ import {
 	filterApps, sortApps, copySummary, ownerCounts, pickRandomApp, toCsv, formatSize, sizePrefetchOrder,
 	isNew, hasPlayed, byAvailability, needsCategories, multiplayerCandidates, newSince, seenMark,
 } from '../core/index.js';
-import { findClientSession, type Session } from './session';
+import { clientSteamId, findClientSession, type Session } from './session';
 import { background, clearSavedSizes, family, newCount as newGamesCount, readLastVisit, sizes, writeLastOpened, writeLastVisit } from './shared';
 import { getSettings } from './settings';
 import { openExternal, openFolder, openStorePage, runGame } from './steam-links';
@@ -32,7 +33,8 @@ import { SUPPORT_TEXT, SUPPORT_URL } from './support';
 import { MENU_STYLES, STYLES, TIP_STYLES } from './styles';
 import { LogoTile } from './logo';
 import { CheckRow, FilterBlock, RadioRow, SteamDialog, Tile, useSteamModal } from './gamepad-view';
-import { tabActions } from './navigation';
+import { currentRequest, tabActions } from './navigation';
+import { keepFilters, keepOpened, keptPage } from './page-memory';
 import { showSettingsDialog } from './plugin-settings';
 
 type FamilyApp = import('../core/family-api.js').FamilyApp;
@@ -64,6 +66,9 @@ const PROGRESS: Record<string, string> = {
 // Big Picture mode (Steam's EUIMode.GamePad) draws its own header over the page and its own
 // controller menus, so the page adjusts to it.
 const GAMEPAD_UI = 4;
+// Opened again within this long (for example coming back from a store page), the page shows the
+// library already loaded instead of asking Steam again.
+const PAGE_REUSE_MS = 10 * 60_000;
 let gamepadUI = false;
 function useGamepadUI() {
 	const [on, setOn] = useState(gamepadUI);
@@ -238,6 +243,35 @@ function Capsule({ appid, kind = 'capsule_184x69' }: { appid: number; kind?: str
 
 // Steam's TextField passes placeholder through to its input (the Millennium docs use it),
 // but the generated types leave it out.
+// With a controller, Steam draws its focus ring in a layer above the page. When the stick is first
+// held, focus moves on before the list has scrolled, so for a moment the ring showed over the header
+// or through the strip behind Steam's button bar. While the focused game is outside the list, the
+// page hides Steam's ring; it shows again once the game has scrolled back into view. Steam's class
+// names are hashed, so the host looks the name up. Returns the style to add, or '' for none.
+const ringClass = (focusRingClasses as Record<string, string> | undefined)?.FocusRing;
+function useRingInsideList(root: () => HTMLElement | null | undefined, on: boolean) {
+	const [outside, setOutside] = useState(false);
+	useEffect(() => {
+		const page = root();
+		const list = page?.querySelector<HTMLElement>('.body');
+		if (!on || !ringClass || !page || !list) return undefined;
+		const check = () => {
+			const el = page.ownerDocument.activeElement;
+			if (!el || !list.contains(el)) return setOutside(false);
+			const game = el.getBoundingClientRect();
+			const view = list.getBoundingClientRect();
+			setOutside(game.top < view.top - 1 || game.bottom > view.bottom + 1);
+		};
+		list.addEventListener('scroll', check, { passive: true });
+		page.addEventListener('focusin', check);
+		return () => {
+			list.removeEventListener('scroll', check);
+			page.removeEventListener('focusin', check);
+		};
+	}, [on]);
+	return on && outside && ringClass ? `.${CSS.escape(ringClass)} { visibility:hidden !important; }` : '';
+}
+
 const placeholder = (text: string) => ({ placeholder: text }) as Partial<TextFieldProps>;
 
 // Steam's dialog button, styled like the store's buttons; primary gets the highlighted style.
@@ -298,28 +332,34 @@ function TextLink({ onActivate, className, children }: { onActivate: () => void;
 // embedded: shown as a tab in Big Picture's library. It then looks like Steam's own library tabs: a
 // grid of game tiles, with filters on X, sorting on Y and everything else on the menu button.
 export function FamilyLibrary({ initialQuery = '', embedded = false }: { initialQuery?: string; embedded?: boolean } = {}) {
+	// Coming back to the page (see page-memory.ts): its search, filters and sort as they were.
+	const [seq] = useState(() => currentRequest().seq); // the request this page was opened with
+	const [restored] = useState(() => keptPage(embedded, seq));
+	const kept = <T,>(key: string, fallback: T): T =>
+		restored && key in restored.filters ? (restored.filters[key] as T) : fallback;
+	const restoring = useRef(!!restored);
 	const [view, setView] = useState<View>({ kind: 'status', message: 'Loading...' });
 	const [lib, setLib] = useState<FamilyLibraryData | null>(null);
 	const [pasted, setPasted] = useState<Session | null>(null); // manual fallback, memory only
-	const [mode, setMode] = useState<Mode>('gte');
-	const [n, setN] = useState(initialQuery ? 0 : 2);
-	const [query, setQuery] = useState(initialQuery);
-	const [ownerSel, setOwnerSel] = useState<Set<string> | null>(null);
-	const [sortKey, setSortKey] = useState<SortKey>('copies');
-	const [sortDir, setSortDir] = useState<1 | -1>(-1);
-	const [played, setPlayed] = useState<Played>('any');
-	const [players, setPlayers] = useState<Set<Players>>(new Set());
-	const [avail, setAvail] = useState<Set<Avail>>(new Set(['ok'] as Avail[]));
+	const [mode, setMode] = useState<Mode>(() => kept('mode', 'gte' as Mode));
+	const [n, setN] = useState(() => kept('n', initialQuery ? 0 : 2));
+	const [query, setQuery] = useState(() => kept('query', initialQuery));
+	const [ownerSel, setOwnerSel] = useState<Set<string> | null>(() => kept('ownerSel', null as Set<string> | null));
+	const [sortKey, setSortKey] = useState<SortKey>(() => kept('sortKey', 'copies' as SortKey));
+	const [sortDir, setSortDir] = useState<1 | -1>(() => kept('sortDir', -1 as 1 | -1));
+	const [played, setPlayed] = useState<Played>(() => kept('played', 'any' as Played));
+	const [players, setPlayers] = useState<Set<Players>>(() => kept('players', new Set<Players>()));
+	const [avail, setAvail] = useState<Set<Avail>>(() => kept('avail', new Set(['ok'] as Avail[])));
 	// Since your last visit: the games, the mark to save once they're dismissed, and "Show them".
 	const [newIds, setNewIds] = useState<Set<number>>(new Set());
 	const [newMark, setNewMark] = useState<number | null>(null);
-	const [onlyNew, setOnlyNew] = useState(false);
+	const [onlyNew, setOnlyNew] = useState(() => kept('onlyNew', false));
 	const [catBusy, setCatBusy] = useState(false);
 	const [catProgress, setCatProgress] = useState('');
 	const [catBlocked, setCatBlocked] = useState(false); // stopped by an error; tried again when the filter changes
-	const [sizeOn, setSizeOn] = useState(false);
-	const [sizeMax, setSizeMax] = useState('5');
-	const [allowUnknown, setAllowUnknown] = useState(false);
+	const [sizeOn, setSizeOn] = useState(() => kept('sizeOn', false));
+	const [sizeMax, setSizeMax] = useState(() => kept('sizeMax', '5'));
+	const [allowUnknown, setAllowUnknown] = useState(() => kept('allowUnknown', false));
 	const [sizeProgress, setSizeProgress] = useState('');
 	const [sizeJob, setSizeJob] = useState<{ cancel: boolean } | null>(null);
 	const [picking, setPicking] = useState(false);
@@ -338,7 +378,11 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 	const supportTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	const unmounted = useRef(false);
 	const gamepad = useGamepadUI();
+	useEffect(() => {
+		keepFilters(embedded, seq, { mode, n, query, ownerSel, sortKey, sortDir, played, players, avail, onlyNew, sizeOn, sizeMax, allowUnknown });
+	}, [embedded, seq, mode, n, query, ownerSel, sortKey, sortDir, played, players, avail, onlyNew, sizeOn, sizeMax, allowUnknown]);
 	useStoreTips(() => anchor.current?.parentElement, !gamepad);
+	const ringOutside = useRingInsideList(() => anchor.current?.parentElement, gamepad && !embedded);
 
 	const refreshSizes = () => setSizeVersion((v) => v + 1);
 
@@ -380,11 +424,49 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 			</span>
 		);
 
+	// A game's store page, remembering the game to highlight on the way back.
+	const openGame = (appid: number) => {
+		keepOpened(embedded, seq, appid);
+		openStorePage(appid);
+	};
+
 	// ------------------------------------------------------------------ loading
+	const showLibrary = (data: FamilyLibraryData) => {
+		// Games whose newest copy joined after the saved mark. The mark moves on when the line is
+		// dismissed, or right away when nothing is new. The first visit only sets the mark.
+		const mark = seenMark(data.apps) ?? Date.now();
+		const joined = newSince(data.apps, readLastVisit(data.groupId)) as FamilyApp[];
+		if (!joined.length) writeLastVisit(data.groupId, mark);
+		// The page shows every game now, so none of them count as new on the library button.
+		writeLastOpened(data.groupId, mark);
+		newGamesCount.pageShowed();
+		setNewIds(new Set(joined.map((a) => a.appid)));
+		setNewMark(mark);
+		// Coming back keeps the owners and "Show them" as they were; a new load or Refresh clears them.
+		if (!restoring.current) {
+			setOnlyNew(false);
+			setOwnerSel(null);
+		}
+		restoring.current = false;
+		setLib(data);
+		setPick(null);
+		setView({ kind: 'library' });
+	};
+
 	// fresh: skip the library loaded in the background (the Refresh button)
 	const start = useCallback(async (session?: Session | null, { fresh = false } = {}) => {
 		let s = session ?? pasted;
 		const fromClient = !s;
+		// Opened again soon after (for example coming back from a store page): the library loaded a
+		// moment ago, without reading the session or asking Steam again. Refresh always asks Steam.
+		if (fromClient && !fresh) {
+			const id = clientSteamId();
+			const recent = id ? (background.recent(id, PAGE_REUSE_MS) as FamilyLibraryData | null) : null;
+			if (recent) {
+				showLibrary(recent);
+				return;
+			}
+		}
 		if (!s) {
 			setView({ kind: 'status', message: 'Reading your Steam session...' });
 			const found = await findClientSession();
@@ -423,21 +505,7 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 			// Shared with store pages and the new games count; only for the client's own login.
 			if (fromClient && !cached) background.remember(s.steamid, data);
 			if (unmounted.current) return;
-			// Games whose newest copy joined after the saved mark. The mark moves on when the line is
-			// dismissed, or right away when nothing is new. The first visit only sets the mark.
-			const mark = seenMark(data.apps) ?? Date.now();
-			const joined = newSince(data.apps, readLastVisit(data.groupId)) as FamilyApp[];
-			if (!joined.length) writeLastVisit(data.groupId, mark);
-			// The page shows every game now, so none of them count as new on the library button.
-			writeLastOpened(data.groupId, mark);
-			newGamesCount.pageShowed();
-			setNewIds(new Set(joined.map((a) => a.appid)));
-			setNewMark(mark);
-			setOnlyNew(false);
-			setLib(data);
-			setOwnerSel(null);
-			setPick(null);
-			setView({ kind: 'library' });
+			showLibrary(data);
 		} catch (e: any) {
 			if (e instanceof NotInFamilyError) {
 				setView({ kind: 'status', message: e.message, actions: [
@@ -830,7 +898,7 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 			{pick?.kind === 'app' && (
 				<div className="pick-result">
 					<Capsule appid={pick.app.appid} kind="header" />
-					<TextLink className="pick-title" onActivate={() => openStorePage(pick.app.appid)}>
+					<TextLink className="pick-title" onActivate={() => openGame(pick.app.appid)}>
 						{pick.app.name}
 					</TextLink>
 					<div className="meta">
@@ -1040,16 +1108,23 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 		pressed(e);
 		if (lib) setFilterOpen(true);
 	};
-	// In the tab, move focus to the first game once the library loads (or reloads), instead of
-	// leaving it on whatever was focusable while it loaded.
+	// Once the library shows, move focus to a game instead of leaving it on whatever was focusable
+	// while it loaded: in the tab, every time it loads (or reloads); on the page, when coming back
+	// to it with a controller. Coming back, that is the game that was opened, if it is still listed.
+	const backTo = useRef(restored ? { appid: restored.openedAppid } : null);
 	useEffect(() => {
-		if (!embedded || view.kind !== 'library' || !lib) return undefined;
+		if (view.kind !== 'library' || !lib) return undefined;
+		if (!embedded && !(gamepad && backTo.current)) return undefined;
 		const frame = requestAnimationFrame(() => {
-			const tile = anchor.current?.parentElement?.querySelector<HTMLElement>('.g-grid .tile');
-			tile?.focus();
+			const appid = backTo.current?.appid ?? null;
+			backTo.current = null;
+			const root = anchor.current?.parentElement;
+			const games = embedded ? '.g-grid .tile' : '.results .result';
+			const opened = appid === null ? null : root?.querySelector<HTMLElement>(`${games}[data-appid="${appid}"]`);
+			(opened ?? root?.querySelector<HTMLElement>(games))?.focus();
 		});
 		return () => cancelAnimationFrame(frame);
-	}, [embedded, view.kind, lib]);
+	}, [embedded, gamepad, view.kind, lib]);
 
 	const padButtons = embedded
 		? {
@@ -1085,6 +1160,7 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 	return (
 		<Focusable className={['flt', gamepad && 'gamepad', embedded && 'embedded'].filter(Boolean).join(' ')} {...padButtons}>
 			<style>{STYLES}</style>
+			{ringOutside && <style>{ringOutside}</style>}
 			<span ref={anchor} hidden />
 
 			{!embedded && <div className="top">
@@ -1211,6 +1287,7 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 									latest={a.acquiredAt ? day(a.acquiredAt) : undefined}
 									played={a.playtimeMin! > 0 ? hours(a.playtimeMin!) : undefined}
 									reason={a.excluded ? a.excludeReason : null}
+									onOpen={(appid) => keepOpened(true, seq, appid)}
 								/>
 							))}
 						</Focusable>
@@ -1261,7 +1338,8 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 										<Focusable
 											key={a.appid}
 											className={`result${a.excluded ? ' excluded' : ''}`}
-											onActivate={() => openStorePage(a.appid)}
+											data-appid={a.appid}
+											onActivate={() => openGame(a.appid)}
 											data-tip={a.playtimeMin! > 0 ? `You've played ${hours(a.playtimeMin!)}` : undefined}
 										>
 											<Capsule appid={a.appid} />
