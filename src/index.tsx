@@ -1,0 +1,64 @@
+// Family Library Tools for Steam: Decky Loader plugin entry.
+// Adds a Family Library page to Steam's Game Mode and a panel in the Quick Access menu that opens
+// it and holds the optional background loading and new games count settings.
+import { useEffect, useState } from 'react';
+import { definePlugin, routerHook } from '@decky/api';
+import { ButtonItem, Navigation, PanelSection, PanelSectionRow, staticClasses } from '@decky/ui';
+import { FamilyLibrary } from './steam-ui/FamilyLibrary';
+import { LogoMark } from './steam-ui/logo';
+import { NewCountBadge } from './steam-ui/count-badge';
+import { currentRequest, onRequest, openFamilyLibrary, PAGE_ROUTE } from './steam-ui/navigation';
+import { background, init, newCount } from './steam-ui/shared';
+import { PluginSettings } from './steam-ui/plugin-settings';
+
+const FamilyLibraryPage = () => {
+	const [req, setReq] = useState(currentRequest);
+	useEffect(() => onRequest(setReq), []);
+	return (
+		<div className="flt-page" style={{ height: '100%' }}>
+			<FamilyLibrary key={req.seq} initialQuery={req.query} />
+		</div>
+	);
+};
+
+const Panel = () => (
+	<>
+		<PanelSection>
+			<PanelSectionRow>
+				<ButtonItem
+					layout="below"
+					description="Copy counts, owner filters, a random picker, install sizes and CSV export for your Steam Family. Unofficial, not affiliated with Valve."
+					onClick={() => {
+						openFamilyLibrary();
+						Navigation.CloseSideMenus();
+					}}
+				>
+					Open Family Library <NewCountBadge />
+				</ButtonItem>
+			</PanelSectionRow>
+		</PanelSection>
+		<PanelSection title="Settings">
+			<PluginSettings />
+		</PanelSection>
+	</>
+);
+
+export default definePlugin(() => {
+	routerHook.addRoute(PAGE_ROUTE, FamilyLibraryPage, { exact: true });
+	init().then(() => {
+		background.startup();
+		newCount.startup();
+	});
+
+	return {
+		name: 'Family Library Tools for Steam',
+		titleView: <div className={staticClasses.Title}>Family Library Tools</div>,
+		icon: <LogoMark size={20} />,
+		content: <Panel />,
+		onDismount() {
+			background.dispose();
+			newCount.dispose();
+			routerHook.removeRoute(PAGE_ROUTE);
+		},
+	};
+});

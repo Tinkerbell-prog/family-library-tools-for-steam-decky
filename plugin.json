@@ -1,0 +1,10 @@
+{
+  "name": "Family Library Tools for Steam",
+  "author": "Tinkerbell-prog",
+  "flags": [],
+  "api_version": 1,
+  "publish": {
+    "tags": ["family", "library", "utility"],
+    "description": "Unofficial tools for Steam Families: copy counts, owner filters, a random picker, install sizes and CSV export. Not affiliated with Valve."
+  }
+}

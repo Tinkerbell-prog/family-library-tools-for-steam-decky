@@ -1,0 +1,224 @@
+// Pieces of the Family Library tab in Big Picture mode, laid out like Steam's own library tabs:
+// a grid of game tiles, with the filters, sorting and options in Steam's dialogs and menus.
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { DialogCheckbox, Focusable, ModalPosition, showModal, type ShowModalResult } from '../host';
+import { openLibraryApp } from './navigation';
+
+const ART = 'https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps';
+
+// A game's tall library art. Games without it get their wide header art over a blurred copy of
+// itself, as Steam's own library does, and games with neither get their name on a plain tile.
+function Poster({ appid, name }: { appid: number; name: string }) {
+	const [art, setArt] = useState<'tall' | 'wide' | 'none'>('tall');
+	if (art === 'tall')
+		return <img className="t-art" loading="lazy" alt="" src={`${ART}/${appid}/library_600x900.jpg`} onError={() => setArt('wide')} />;
+	if (art === 'wide') {
+		const src = `${ART}/${appid}/header.jpg`;
+		return (
+			<div className="t-art t-wide">
+				<img className="t-blur" loading="lazy" alt="" src={src} />
+				<img className="t-head" loading="lazy" alt="" src={src} onError={() => setArt('none')} />
+			</div>
+		);
+	}
+	return <div className="t-art t-noart">{name}</div>;
+}
+
+// A game tile. The details show over the art when the tile is focused, like Steam's own tiles.
+export function Tile({
+	appid,
+	name,
+	copies,
+	owners,
+	size,
+	isNew,
+	latest,
+	played,
+	reason,
+}: {
+	appid: number;
+	name: string;
+	copies: number;
+	owners: string[];
+	size: string;
+	isNew?: boolean;
+	latest?: string; // the date the newest copy joined
+	played?: string; // the signed-in user's playtime
+	reason?: string | null; // why it can't be borrowed
+}) {
+	return (
+		<Focusable className={`tile${reason ? ' excluded' : ''}`} onActivate={() => openLibraryApp(appid)} onOKActionDescription="Open">
+			<Poster appid={appid} name={name} />
+			{isNew && <span className="t-new">New</span>}
+			<span className="t-copies">
+				{copies} {copies === 1 ? 'copy' : 'copies'}
+			</span>
+			<div className="t-info">
+				<div className="t-name">{name}</div>
+				<div className="t-owners">{owners.join(', ')}</div>
+				{reason && <div className="t-reason">{reason}</div>}
+				{latest && <div className="t-date">Latest copy {latest}</div>}
+				{played && <div className="t-date">You've played {played}</div>}
+				{size && size !== '?' && <div className="t-size">About {size}</div>}
+			</div>
+		</Focusable>
+	);
+}
+
+// A dialog laid out like Steam's own Library Filters dialog: a bordered panel with a large title
+// and a short description, closed with B or a click outside.
+// Rows at the top of a dialog scroll it all the way up when focused, so the title (which can't take
+// focus) comes back into view, as in Steam's own dialog.
+const ScrollToTop = createContext<() => void>(() => {});
+
+export function SteamDialog({
+	title,
+	description,
+	closeModal,
+	children,
+}: {
+	title: string;
+	description?: ReactNode;
+	closeModal: () => void;
+	children: ReactNode;
+}) {
+	const Position = ModalPosition as any;
+	const scroller = useRef<HTMLDivElement>(null);
+	const toTop = useCallback(() => scroller.current?.scrollTo({ top: 0, behavior: 'smooth' }), []);
+	return (
+		<Position onEscKeypress={closeModal} padding="none">
+			<ScrollToTop.Provider value={toTop}>
+				<div className="fd-scroll" ref={scroller}>
+					<div role="dialog" className="fd-box">
+						<div className="fd-title">{title}</div>
+						{description && <div className="fd-desc">{description}</div>}
+						<Focusable className="fd-body" flow-children="column">
+							{children}
+						</Focusable>
+					</div>
+				</div>
+			</ScrollToTop.Provider>
+		</Position>
+	);
+}
+
+// One choice of several, as a full-width row like Steam's compatibility filter.
+export function RadioRow({ selected, onSelect, label, count }: { selected: boolean; onSelect: () => void; label: ReactNode; count?: number }) {
+	const scroll = { fnScrollIntoViewHandler: useContext(ScrollToTop) } as {};
+	return (
+		<Focusable role="radio" aria-checked={selected} className={`fd-radio${selected ? ' on' : ''}`} noFocusRing onActivate={onSelect} {...scroll}>
+			<div className="fd-dot" />
+			<div className="fd-label">{label}</div>
+			{count !== undefined && <div className="fd-count">{count.toLocaleString()}</div>}
+		</Focusable>
+	);
+}
+
+// A titled block of options, like the Players and Play state blocks in Steam's filters.
+export function FilterBlock({ title, children }: { title: string; children: ReactNode }) {
+	return (
+		<Focusable className="fd-block" flow-children="column">
+			<div className="fd-block-title">{title}</div>
+			{children}
+		</Focusable>
+	);
+}
+
+// A checkbox row inside a FilterBlock, with an optional game count after the name.
+export function CheckRow({
+	checked,
+	disabled,
+	onChange,
+	label,
+	count,
+}: {
+	checked: boolean;
+	disabled?: boolean;
+	onChange: (on: boolean) => void;
+	label: ReactNode;
+	count?: number;
+}) {
+	return (
+		<Focusable className="fd-check">
+			<DialogCheckbox controlled checked={checked} disabled={disabled} onChange={onChange} label={label} bottomSeparator="none" />
+			{count !== undefined && <div className="fd-count">{count.toLocaleString()}</div>}
+		</Focusable>
+	);
+}
+
+type Render = (closeModal: () => void) => ReactNode;
+
+// What a live dialog shows, and who to tell when that changes.
+interface Live {
+	render: (closeModal?: () => void) => ReactNode;
+	listeners: Set<() => void>;
+}
+
+// The dialog's own component. Steam draws it outside the page, so it redraws itself whenever the
+// page hands it new content. Steam gives it closeModal, which is passed on to the content.
+function LiveDialog({ live, closeModal }: { live: Live; closeModal?: () => void }) {
+	const [, redraw] = useState(0);
+	useEffect(() => {
+		const fn = () => redraw((n) => n + 1);
+		live.listeners.add(fn);
+		return () => {
+			live.listeners.delete(fn);
+		};
+	}, [live]);
+	return <>{live.render(closeModal)}</>;
+}
+
+// The window an element belongs to. Steam's dialogs are managed per window, so they take the
+// window itself as their parent (menus take an element).
+export function windowOf(target: EventTarget | null | undefined): Window | undefined {
+	if (!target) return undefined;
+	if ((target as Window).document && (target as Window).window === target) return target as Window;
+	return (target as Node).ownerDocument?.defaultView ?? undefined;
+}
+
+// Shows a Steam dialog while `open` is true, kept in step with the page's state. Closing it (B,
+// Done or a click outside) calls onClosed. `parent` is an element in the window the dialog belongs
+// to: without one the host may look for the desktop window, which fails in Big Picture.
+export function useSteamModal(open: boolean, render: Render, onClosed: () => void, parent: () => EventTarget | null | undefined) {
+	const handle = useRef<ShowModalResult | null>(null);
+	const live = useRef<Live>({
+		render: () => null,
+		listeners: new Set(),
+	}).current;
+	const closed = useRef(onClosed);
+	closed.current = onClosed;
+	live.render = (closeModal) =>
+		render(() => {
+			const h = handle.current;
+			handle.current = null;
+			if (closeModal) closeModal();
+			else h?.Close();
+			closed.current();
+		});
+
+	useEffect(() => {
+		if (open && !handle.current) {
+			handle.current = showModal(<LiveDialog live={live} />, windowOf(parent()), {
+				strTitle: 'Family Library',
+				bHideMainWindowForPopouts: false,
+				fnOnClose: () => {
+					handle.current = null;
+					closed.current();
+				},
+			});
+		} else if (!open && handle.current) {
+			const h = handle.current;
+			handle.current = null;
+			h.Close();
+		}
+		live.listeners.forEach((fn) => fn());
+	});
+	useEffect(
+		() => () => {
+			const h = handle.current;
+			handle.current = null;
+			h?.Close();
+		},
+		[],
+	);
+}

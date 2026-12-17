@@ -1,0 +1,41 @@
+{
+  "name": "family-library-tools-for-steam-decky",
+  "version": "1.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Unofficial Decky Loader plugin for Steam Families: copy counts, owner filters, random picker, CSV export.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tinkerbell-prog/family-library-tools-for-steam-decky.git"
+  },
+  "packageManager": "pnpm@9.15.9",
+  "scripts": {
+    "build": "rollup -c",
+    "watch": "rollup -c -w",
+    "package": "rollup -c && python3 -I scripts/package.py",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.mjs && python3 -I -m unittest discover -s test -p 'test_*.py'",
+    "sync-steam-ui": "node scripts/sync-steam-ui.mjs"
+  },
+  "devDependencies": {
+    "@decky/rollup": "^1.0.2",
+    "@decky/ui": "^4.11.0",
+    "@types/react": "19.1.1",
+    "@types/react-dom": "19.1.1",
+    "rollup": "^4.53.3",
+    "typescript": "^5.9.0"
+  },
+  "dependencies": {
+    "@decky/api": "^1.2.0",
+    "tslib": "^2.7.0"
+  },
+  "pnpm": {
+    "peerDependencyRules": {
+      "ignoreMissing": [
+        "react",
+        "react-dom"
+      ]
+    }
+  }
+}
