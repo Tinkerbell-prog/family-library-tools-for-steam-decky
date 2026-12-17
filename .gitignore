@@ -1,0 +1,7 @@
+node_modules/
+dist/
+out/
+.rollup.cache/
+__pycache__/
+*.pyc
+*.zip
