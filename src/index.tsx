@@ -11,11 +11,17 @@ import { currentRequest, onRequest, openFamilyLibrary, PAGE_ROUTE } from './stea
 import { background, init, newCount } from './steam-ui/shared';
 import { PluginSettings } from './steam-ui/plugin-settings';
 
+// Game Mode's own button bar covers the bottom of the page, so the page's footer is hidden here.
+// Its parts are elsewhere on Decky: the unofficial notice in the Quick Access panel, Support this
+// project in the page's Options menu, and the version in Decky's plugin list.
+const PAGE_STYLES = '.flt-page footer.footer { display: none; }';
+
 const FamilyLibraryPage = () => {
 	const [req, setReq] = useState(currentRequest);
 	useEffect(() => onRequest(setReq), []);
 	return (
 		<div className="flt-page" style={{ height: '100%' }}>
+			<style>{PAGE_STYLES}</style>
 			<FamilyLibrary key={req.seq} initialQuery={req.query} />
 		</div>
 	);
