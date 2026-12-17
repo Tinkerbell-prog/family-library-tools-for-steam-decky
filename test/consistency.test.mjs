@@ -51,7 +51,7 @@ test('host.ts exports everything steam-ui imports from it', () => {
 test('plugin files reach Decky only through @decky packages and host.ts', () => {
 	for (const file of sources('src')) {
 		for (const m of read(file).matchAll(/from\s+'([^']+)'/g)) {
-			assert.ok(/^(react|@decky\/(api|ui)|\.\/[\w./-]+)$/.test(m[1]), `${file} imports ${m[1]}`);
+			assert.ok(/^(react|@decky\/(api|ui)|virtual:store-page-script|\.\/[\w./-]+)$/.test(m[1]), `${file} imports ${m[1]}`);
 		}
 	}
 });

@@ -4,6 +4,8 @@
 # client's web context cannot:
 # - HTTP GETs to Steam without CORS limits (steam_get), to Steam hosts only.
 # - Reading the client's Steam login cookie (read_login_cookies), which the page cannot see.
+# - Finding the client's local debug connection (devtools_browser), which adds copy counts to
+#   Steam's store pages (see src/store-pages.ts).
 # - Saving the CSV export to the Downloads folder (save_csv).
 # - Keeping the plugin's settings in a file that is written right away (config_get, config_set).
 #
@@ -27,6 +29,7 @@ HTTP_TIMEOUT_S = 30
 
 # The Steam client's own debugging port, which Decky Loader also uses. Local only.
 CDP_BASE = "http://127.0.0.1:8080"
+CDP_LOCAL_WS = "ws://127.0.0.1:8080/devtools/browser/"
 CDP_TIMEOUT_S = 5
 COOKIE_NAME = "steamLoginSecure"
 COOKIE_HOSTS = {"store.steampowered.com", "steamcommunity.com"}
@@ -146,6 +149,13 @@ async def _cdp_call(session, ws_url, method, params):
                 return msg.get("result") or {}
 
 
+def local_devtools_url(url):
+    """The browser's debug connection URL if it is on this machine's debug port, else None."""
+    if isinstance(url, str) and url.startswith(CDP_LOCAL_WS):
+        return url
+    return None
+
+
 async def _read_cookies(hosts):
     from aiohttp import ClientSession, ClientTimeout
 
@@ -219,6 +229,19 @@ class Plugin:
         except Exception as e:
             decky.logger.warning(f"Could not read the Steam login cookie ({type(e).__name__})")
             return []
+
+    async def devtools_browser(self):
+        """The client browser's local debug connection URL, or "" if it can't be found."""
+        from aiohttp import ClientSession, ClientTimeout
+
+        try:
+            async with ClientSession(timeout=ClientTimeout(total=CDP_TIMEOUT_S)) as session:
+                async with session.get(f"{CDP_BASE}/json/version") as res:
+                    info = await res.json(content_type=None)
+            return local_devtools_url(info.get("webSocketDebuggerUrl") if isinstance(info, dict) else None) or ""
+        except Exception as e:
+            decky.logger.warning(f"Could not find the client's debug connection ({type(e).__name__})")
+            return ""
 
     async def save_csv(self, csv):
         """Write the CSV export. Returns {ok, path, folder} or {ok: False, error}."""

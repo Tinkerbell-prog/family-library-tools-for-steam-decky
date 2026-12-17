@@ -1,6 +1,7 @@
 // Family Library Tools for Steam: Decky Loader plugin entry.
-// Adds a Family Library page to Steam's Game Mode and a panel in the Quick Access menu that opens
-// it and holds the optional background loading and new games count settings.
+// Adds a Family Library page to Steam's Game Mode, family copy counts to Steam's store pages, and a
+// panel in the Quick Access menu that opens the page and holds the optional background loading and
+// new games count settings.
 import { useEffect, useState } from 'react';
 import { definePlugin, routerHook } from '@decky/api';
 import { ButtonItem, Navigation, PanelSection, PanelSectionRow, staticClasses } from '@decky/ui';
@@ -10,6 +11,7 @@ import { NewCountBadge } from './steam-ui/count-badge';
 import { currentRequest, onRequest, openFamilyLibrary, PAGE_ROUTE } from './steam-ui/navigation';
 import { background, init, newCount } from './steam-ui/shared';
 import { PluginSettings } from './steam-ui/plugin-settings';
+import { startStorePages } from './store-pages';
 
 // Game Mode's own button bar covers the bottom of the page, so the page's footer is hidden here.
 // Its parts are elsewhere on Decky: the unofficial notice in the Quick Access panel, Support this
@@ -55,6 +57,7 @@ export default definePlugin(() => {
 		background.startup();
 		newCount.startup();
 	});
+	const stopStorePages = startStorePages();
 
 	return {
 		name: 'Family Library Tools for Steam',
@@ -64,6 +67,7 @@ export default definePlugin(() => {
 		onDismount() {
 			background.dispose();
 			newCount.dispose();
+			stopStorePages();
 			routerHook.removeRoute(PAGE_ROUTE);
 		},
 	};

@@ -36,6 +36,25 @@ class SteamHost(unittest.TestCase):
             self.assertIsNone(main.steam_host(url), url)
 
 
+class LocalDevtoolsUrl(unittest.TestCase):
+    def test_allows_the_local_browser_connection(self):
+        url = "ws://127.0.0.1:8080/devtools/browser/0b1c2d3e"
+        self.assertEqual(main.local_devtools_url(url), url)
+
+    def test_blocks_everything_else(self):
+        for url in [
+            "ws://example.com:8080/devtools/browser/x",
+            "ws://127.0.0.1:9222/devtools/browser/x",
+            "ws://127.0.0.1:8080/devtools/page/x",
+            "ws://127.0.0.1:8080.example.com/devtools/browser/x",
+            "wss://127.0.0.1:8080/devtools/browser/x",
+            "",
+            None,
+            42,
+        ]:
+            self.assertIsNone(main.local_devtools_url(url), url)
+
+
 class LoginCookies(unittest.TestCase):
     COOKIES = [
         {"name": "steamLoginSecure", "value": "1%7C%7Ca", "domain": "store.steampowered.com"},
