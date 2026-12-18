@@ -1,10 +1,10 @@
 // The plugin's optional background features, shown in the host's plugin menu and, in Big
 // Picture, in a dialog opened from the Family Library page.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ConfirmModal, Field, HOST_TEXT, showModal, Toggle } from '../host';
-import { background, newCount } from './shared';
+import { background, newCount, refreshSettingDefaults } from './shared';
 import { windowOf } from './gamepad-view';
-import { getStoredSettings, setSetting, type SettingName } from './settings';
+import { getStoredSettings, libraryTabBlockedBy, onSettingsChange, setSetting, type SettingName } from './settings';
 import { PANEL_STYLES } from './styles';
 
 // A setting with its switch beside the name and the description across the full width below.
@@ -36,12 +36,20 @@ const SettingToggle = ({
 
 export const PluginSettings = () => {
 	const [settings, setSettings] = useState(getStoredSettings);
+	// Follow changes made elsewhere, and check again whether anything rules the tab out (on Decky,
+	// TabMaster may have been installed or removed since Steam started).
+	useEffect(() => {
+		const off = onSettingsChange(() => setSettings(getStoredSettings()));
+		refreshSettingDefaults();
+		return off;
+	}, []);
 	const toggle = (name: SettingName) => (on: boolean) => {
 		setSetting(name, on);
 		setSettings(getStoredSettings());
 		background.apply();
 		newCount.apply();
 	};
+	const tabBlockedBy = libraryTabBlockedBy();
 	return (
 		<>
 			<style>{PANEL_STYLES}</style>
@@ -69,6 +77,17 @@ export const PluginSettings = () => {
 				description="Shows the Family Library page as a detailed list with its filters beside it, as on the desktop, instead of game tiles like Steam's library."
 				value={settings.listLayout}
 				onChange={toggle('listLayout')}
+			/>
+			<SettingToggle
+				label={`Add a Family Library tab in ${HOST_TEXT.gamepadMode}`}
+				description={
+					tabBlockedBy
+						? `Not available while ${tabBlockedBy} is installed, since it manages the library tabs itself.`
+						: "Adds a Family Library tab after the library's own tabs, with the same game tiles as the page."
+				}
+				value={settings.libraryTab}
+				disabled={!!tabBlockedBy}
+				onChange={toggle('libraryTab')}
 			/>
 		</>
 	);

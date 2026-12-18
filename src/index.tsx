@@ -1,7 +1,8 @@
 // Family Library Tools for Steam: Decky Loader plugin entry.
-// Adds a Family Library page to Steam's Game Mode, family copy counts to Steam's store pages, and a
-// panel in the Quick Access menu that opens the page and holds the optional background loading and
-// new games count settings.
+// Adds a Family Library page to Steam's Game Mode, a "Show in Family Library" item in each game's
+// menu, a Family Library tab in the library (a setting: on by default, and off while TabMaster is installed), family
+// copy counts to Steam's store pages, and a panel in the Quick Access menu that opens the page and
+// holds the settings.
 import { useEffect, useState } from 'react';
 import { definePlugin, routerHook } from '@decky/api';
 import { ButtonItem, Navigation, PanelSection, PanelSectionRow, staticClasses } from '@decky/ui';
@@ -11,6 +12,8 @@ import { NewCountBadge } from './steam-ui/count-badge';
 import { currentRequest, onRequest, openFamilyLibrary, PAGE_ROUTE } from './steam-ui/navigation';
 import { background, init, newCount } from './steam-ui/shared';
 import { PluginSettings } from './steam-ui/plugin-settings';
+import { patchGameContextMenu } from './steam-ui/game-menu';
+import { startLibraryTab } from './steam-ui/library-tab';
 import { startStorePages } from './store-pages';
 
 // Game Mode's own button bar covers the bottom of the page, so the page's footer is hidden here.
@@ -53,9 +56,14 @@ const Panel = () => (
 
 export default definePlugin(() => {
 	routerHook.addRoute(PAGE_ROUTE, FamilyLibraryPage, { exact: true });
+	const unpatchMenu = patchGameContextMenu();
+	// The tab follows its setting, so it starts once settings are loaded.
+	let dismounted = false;
+	let stopTab: (() => void) | null = null;
 	init().then(() => {
 		background.startup();
 		newCount.startup();
+		if (!dismounted) stopTab = startLibraryTab();
 	});
 	const stopStorePages = startStorePages();
 
@@ -68,6 +76,9 @@ export default definePlugin(() => {
 			background.dispose();
 			newCount.dispose();
 			stopStorePages();
+			unpatchMenu();
+			dismounted = true;
+			stopTab?.();
 			routerHook.removeRoute(PAGE_ROUTE);
 		},
 	};

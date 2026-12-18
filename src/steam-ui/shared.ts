@@ -1,14 +1,14 @@
 // Services shared by the Family Library page and the background loader, for the whole
 // Steam session: one HTTP adapter, one family client and one size service, so every size
 // lookup goes through the same throttle.
-import { config, steamGet } from '../host';
+import { config, libraryTabHost, steamGet } from '../host';
 import { createFamilyClient, createSizeService, mapSharedApp } from '../core/index.js';
 import { createBackendAdapter } from './steam-http';
 import { findClientSession } from './session';
 import { loadSizeCache, sizeCacheSaver, clearSizeCache, dropClearedSizes } from './size-cache';
 import { createBackground } from './background';
 import { createNewCount } from './new-count';
-import { getSettings, loadSettings, type Settings } from './settings';
+import { getSettings, loadSettings, setSettingDefaults, type SavedSettings, type SettingDefaults } from './settings';
 
 // Saved through the host's plugin config, which reaches disk right away, unlike the client's
 // localStorage.
@@ -96,10 +96,28 @@ export async function init() {
 			/* first visit */
 		}
 	}
-	await loadSettings({
-		load: () => config.get(SETTINGS_KEY),
-		save: (value: Settings) => config.set(SETTINGS_KEY, value),
-	});
+	let defaults: SettingDefaults = { libraryTab: false };
+	try {
+		defaults = await libraryTabHost();
+	} catch (_) {
+		/* left off */
+	}
+	await loadSettings(
+		{
+			load: () => config.get(SETTINGS_KEY),
+			save: (value: SavedSettings) => config.set(SETTINGS_KEY, value),
+		},
+		defaults,
+	);
+}
+
+/** Asks the host again for its setting defaults, for example when the settings open. Never throws. */
+export async function refreshSettingDefaults() {
+	try {
+		setSettingDefaults(await libraryTabHost());
+	} catch (_) {
+		/* keep the ones we have */
+	}
 }
 
 export const background = createBackground({

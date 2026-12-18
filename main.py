@@ -8,6 +8,8 @@
 #   Steam's store pages (see src/store-pages.ts).
 # - Saving the CSV export to the Downloads folder (save_csv).
 # - Keeping the plugin's settings in a file that is written right away (config_get, config_set).
+# - Telling whether TabMaster is installed (tabmaster_installed). It manages the library tabs
+#   itself, so the Family Library tab is off and can't be turned on while it is there.
 #
 # URLs, cookies and tokens are never logged, because they can hold the login token.
 
@@ -181,6 +183,28 @@ async def _read_cookies(hosts):
         return result.get("cookies") or []
 
 
+def plugin_installed(plugins_dir, name):
+    """Whether a Decky plugin with this folder name, or this name in its plugin.json, is installed."""
+    if not isinstance(plugins_dir, str) or not plugins_dir:
+        return False
+    wanted = name.lower()
+    try:
+        entries = os.listdir(plugins_dir)
+    except OSError:
+        return False
+    for entry in entries:
+        if entry.lower() == wanted:
+            return True
+        try:
+            with open(os.path.join(plugins_dir, entry, "plugin.json"), encoding="utf-8") as f:
+                info = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(info, dict) and str(info.get("name", "")).lower() == wanted:
+            return True
+    return False
+
+
 _config = None
 
 
@@ -259,6 +283,10 @@ class Plugin:
         except OSError as e:
             return {"ok": False, "error": e.strerror or "Could not write the file."}
         return {"ok": True, "path": path, "folder": folder}
+
+    async def tabmaster_installed(self):
+        plugins_dir = os.path.dirname(os.path.normpath(decky.DECKY_PLUGIN_DIR or ""))
+        return plugin_installed(plugins_dir, "TabMaster") if plugins_dir else False
 
     async def config_get(self, key):
         return plugin_config().get(key)

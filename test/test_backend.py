@@ -129,5 +129,28 @@ class Config(unittest.TestCase):
             self.assertIsNone(main.Config(path).get("settings"))
 
 
+class PluginInstalled(unittest.TestCase):
+    def test_finds_a_plugin_by_folder_or_by_its_plugin_json_name(self):
+        with tempfile.TemporaryDirectory() as plugins:
+            os.mkdir(os.path.join(plugins, "family-library-tools"))
+            self.assertFalse(main.plugin_installed(plugins, "TabMaster"))
+            os.mkdir(os.path.join(plugins, "tab-master-build"))
+            with open(os.path.join(plugins, "tab-master-build", "plugin.json"), "w", encoding="utf-8") as f:
+                f.write('{"name": "TabMaster"}')
+            self.assertTrue(main.plugin_installed(plugins, "TabMaster"))
+        with tempfile.TemporaryDirectory() as plugins:
+            os.mkdir(os.path.join(plugins, "TabMaster"))
+            self.assertTrue(main.plugin_installed(plugins, "tabmaster"))
+
+    def test_a_missing_folder_or_broken_plugin_json_is_not_a_match(self):
+        self.assertFalse(main.plugin_installed("/nonexistent/plugins", "TabMaster"))
+        self.assertFalse(main.plugin_installed(None, "TabMaster"))
+        with tempfile.TemporaryDirectory() as plugins:
+            os.mkdir(os.path.join(plugins, "other"))
+            with open(os.path.join(plugins, "other", "plugin.json"), "w", encoding="utf-8") as f:
+                f.write("not json")
+            self.assertFalse(main.plugin_installed(plugins, "TabMaster"))
+
+
 if __name__ == "__main__":
     unittest.main()
