@@ -10,6 +10,7 @@ import { loadDeckCache, saveDeckCache } from './deck-cache';
 import { createDeckCompatService } from './deck-compat';
 import { createBackground } from './background';
 import { createNewCount } from './new-count';
+import { withMark } from './marks';
 import { getSettings, loadSettings, setSettingDefaults, type SavedSettings, type SettingDefaults } from './settings';
 
 // Saved through the host's plugin config, which reaches disk right away, unlike the client's
@@ -60,8 +61,9 @@ const marks: Record<string, Record<string, number>> = { [LAST_VISIT_KEY]: {}, [L
 const readMark = (key: string, groupId: string): number => Number(marks[key][groupId]) || 0;
 
 function writeMark(key: string, groupId: string, mark: number | null) {
-	if (!groupId || !(mark! > 0) || marks[key][groupId] === mark) return;
-	marks[key] = { ...marks[key], [groupId]: mark! };
+	const next = withMark(marks[key], groupId, mark);
+	if (!next) return;
+	marks[key] = next;
 	const warn = (e: unknown) => console.warn('[Family Library Tools] Could not save the last visit', e);
 	try {
 		config.set(key, marks[key]).catch(warn);

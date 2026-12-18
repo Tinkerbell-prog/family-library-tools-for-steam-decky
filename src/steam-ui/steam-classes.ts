@@ -4,6 +4,7 @@
 // name in a class map (CompatFilterDialogRow, FilterBucket, ...), which is what we look up here.
 // When a map can't be found, the dialogs fall back to our own look in styles.ts.
 import { findClassModule } from '../host';
+import { cachedLookup } from './cached-lookup';
 
 export type ClassMap = Record<string, string>;
 
@@ -31,29 +32,24 @@ function find(keys: string[]): ClassMap | null {
 	return found.sort((a, b) => size(a) - size(b))[0] ?? null;
 }
 
-let dialog: SteamClasses | null = null;
-let deck: ClassMap | null = null;
-let warned = false;
+let dialogWarned = false;
 
 /** Steam's dialog classes, or null to use our own look. */
-export function steamClasses(): SteamClasses | null {
-	if (!dialog) {
-		const compat = find(['CompatFilterDialog', 'CompatFilterDialogRow', 'RadioButton', 'CompatFilterDialogIcons', 'Active', 'Inactive', 'LastFocused']);
-		const filter = find(['FilterBucket', 'FilterBucketBoxes', 'FilterBucketLabel', 'Row', 'Checkbox']);
-		if (compat && filter) dialog = { compat, filter };
-		else if (!warned) {
-			warned = true;
-			console.warn("[Family Library Tools] Steam's filter dialog styles weren't found, so the dialogs use their own look");
-		}
+export const steamClasses = cachedLookup((): SteamClasses | null => {
+	const compat = find(['CompatFilterDialog', 'CompatFilterDialogRow', 'RadioButton', 'CompatFilterDialogIcons', 'Active', 'Inactive', 'LastFocused']);
+	const filter = find(['FilterBucket', 'FilterBucketBoxes', 'FilterBucketLabel', 'Row', 'Checkbox']);
+	if (compat && filter) return { compat, filter };
+	if (!dialogWarned) {
+		dialogWarned = true;
+		console.warn("[Family Library Tools] Steam's filter dialog styles weren't found, so the dialogs use their own look");
 	}
-	return dialog;
-}
+	return null;
+});
 
 /** Steam's Steam Deck rating icon classes, or null. */
-export function deckIconClasses(): ClassMap | null {
-	deck ??= find(['SteamDeckCompatVerified', 'SteamDeckCompatPlayable', 'SteamDeckCompatUnknown', 'SteamDeckCompatUnsupported']);
-	return deck;
-}
+export const deckIconClasses = cachedLookup(() =>
+	find(['SteamDeckCompatVerified', 'SteamDeckCompatPlayable', 'SteamDeckCompatUnknown', 'SteamDeckCompatUnsupported']),
+);
 
 export interface TileClasses {
 	/** Each grid cell, holding the tile and its glow (hover effects on). */
@@ -68,22 +64,17 @@ export interface TileClasses {
 	grid: string;
 }
 
-let tile: TileClasses | null = null;
-let tileTried = 0;
 let tileWarned = false;
 
-/** Steam's own library tile classes, or null to use our own look. Steam may load its library's
- * styles after our page first draws, so a failed lookup is tried again after a few seconds. Only
- * names seen in Steam's own tiles are required. */
-export function tileClasses(): TileClasses | null {
-	if (tile || Date.now() - tileTried < 5000) return tile;
-	tileTried = Date.now();
+/** Steam's own library tile classes, or null to use our own look. Only names seen in Steam's own
+ * tiles are required. */
+export const tileClasses = cachedLookup((): TileClasses | null => {
 	const item = find(['LibraryItemBox', 'Portrait', 'HoversEnabled']);
 	const img = find(['Container', 'Image', 'PortraitImage', 'GreyBackground']);
 	const grid = find(['CSSGrid', 'Container']);
 	const lib = find(['LibraryImageBackgroundGlow', 'YourCollection']);
 	if (item && img && grid && lib)
-		tile = {
+		return {
 			cell: cx(item.Draggable, item.HoversEnabled, item.Large),
 			box: cx(item.LibraryItemBox, item.Portrait, item.InCollection, item.BasicMode),
 			glow: cx(img.Container, img.GreyBackground, img.PortraitImage, lib.LibraryImageBackgroundGlow),
@@ -96,8 +87,8 @@ export function tileClasses(): TileClasses | null {
 			item: !!item, image: !!img, grid: !!grid, glow: !!lib,
 		});
 	}
-	return tile;
-}
+	return null;
+});
 
 /** Joins class names, skipping empty ones. */
 export function cx(...names: (string | false | null | undefined)[]): string {

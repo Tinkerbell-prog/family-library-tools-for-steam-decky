@@ -11,7 +11,7 @@
 import { callable } from '@decky/api';
 import PAGE_SCRIPT from 'virtual:store-page-script';
 import { createStoreStatus } from './steam-ui/store-status';
-import { findClientSession } from './steam-ui/session';
+import { clientSteamId, findClientSession } from './steam-ui/session';
 import { background, family } from './steam-ui/shared';
 
 const LOG = '[Family Library Tools]';
@@ -26,6 +26,7 @@ const devtoolsBrowser = callable<[], string>('devtools_browser');
 
 // The same shared library as the Family Library page and the background load.
 const storeStatus = createStoreStatus({
+	steamId: clientSteamId,
 	findSession: async () => (await findClientSession()).session,
 	loadLibrary: (session) => family.loadLibrary(session) as Promise<any>,
 	recent: (steamid, maxAgeMs) => background.recent(steamid, maxAgeMs) as any,

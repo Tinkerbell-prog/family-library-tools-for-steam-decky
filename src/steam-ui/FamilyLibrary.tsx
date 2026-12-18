@@ -425,7 +425,8 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 	const restoring = useRef(!!restored);
 	const [view, setView] = useState<View>({ kind: 'status', message: 'Loading...' });
 	const [lib, setLib] = useState<FamilyLibraryData | null>(null);
-	const [pasted, setPasted] = useState<Session | null>(null); // manual fallback, memory only
+	// Manual fallback, memory only. A ref, so "Try again" after an expired paste reads it cleared.
+	const pasted = useRef<Session | null>(null);
 	const [mode, setMode] = useState<Mode>(() => kept('mode', 'gte' as Mode));
 	const [n, setN] = useState(() => kept('n', initialQuery ? 0 : 2));
 	const [query, setQuery] = useState(() => kept('query', initialQuery));
@@ -563,7 +564,7 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 
 	// fresh: skip the library loaded in the background (the Refresh button)
 	const start = useCallback(async (session?: Session | null, { fresh = false } = {}) => {
-		let s = session ?? pasted;
+		let s = session ?? pasted.current;
 		const fromClient = !s;
 		// Opened again soon after (for example coming back from a store page): the library loaded a
 		// moment ago, without reading the session or asking Steam again. Refresh always asks Steam.
@@ -620,12 +621,12 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 					{ label: 'About Steam Families', onClick: () => openExternal('https://store.steampowered.com/account/familymanagement') },
 				] });
 			} else if (e instanceof ApiError && (e as any).isAuthError) {
-				setPasted(null);
+				pasted.current = null;
 				setView({
 					kind: 'status',
 					error: true,
 					message: 'Your Steam login has expired. Open the Store tab in Steam once so it refreshes, then try again.',
-					actions: [{ label: 'Try again', primary: true, onClick: () => start(null) }],
+					actions: [{ label: 'Try again', primary: true, onClick: () => start() }],
 				});
 			} else {
 				setView({
@@ -636,7 +637,7 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 				});
 			}
 		}
-	}, [pasted]);
+	}, []);
 
 	useEffect(() => {
 		start();
@@ -999,7 +1000,7 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 			setView({ kind: 'paste', error: 'That does not look like a steamLoginSecure value.' });
 			return;
 		}
-		setPasted(s);
+		pasted.current = s;
 		start(s);
 	}
 

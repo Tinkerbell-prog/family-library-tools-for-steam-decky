@@ -29,6 +29,9 @@ const cleanItems = (items: unknown[]) =>
 		.map((i: any) => ({ appid: Number(i.appid), name: String(i?.name ?? '').slice(0, 200) }));
 
 export function createStoreStatus(deps: {
+	/** The signed-in account's SteamID, or null. Cheap: read before any cookie. */
+	steamId(): string | null;
+	/** The full session (reads the login cookie). Only called when the library has to load. */
 	findSession(): Promise<Session | null>;
 	loadLibrary(session: Session): Promise<FamilyLibrary>;
 	/** The shared library for this account if loaded within maxAgeMs, else null. */
@@ -36,19 +39,24 @@ export function createStoreStatus(deps: {
 	/** Share a library just loaded. */
 	remember(steamid: string, lib: FamilyLibrary): void;
 }) {
-	let loading: { steamid: string; promise: Promise<FamilyLibrary> } | null = null;
+	let loading: { steamid: string; promise: Promise<FamilyLibrary | null> } | null = null;
 
+	// The shared library is checked by SteamID first, so a store page reads the login cookie only
+	// when the library has to load, and pages asking at once share that one read and load.
 	async function library(): Promise<FamilyLibrary | null> {
-		const session = await deps.findSession();
-		if (!session) return null;
-		const recent = deps.recent(session.steamid, STORE_LIBRARY_MAX_AGE_MS);
+		const steamid = deps.steamId();
+		if (!steamid) return null;
+		const recent = deps.recent(steamid, STORE_LIBRARY_MAX_AGE_MS);
 		if (recent) return recent;
-		if (loading?.steamid !== session.steamid) {
-			const promise = deps.loadLibrary(session).then((lib) => {
+		if (loading?.steamid !== steamid) {
+			const promise = (async () => {
+				const session = await deps.findSession();
+				if (!session) return null;
+				const lib = await deps.loadLibrary(session);
 				deps.remember(session.steamid, lib);
 				return lib;
-			});
-			const entry = { steamid: session.steamid, promise };
+			})();
+			const entry = { steamid, promise };
 			loading = entry;
 			const done = () => {
 				if (loading === entry) loading = null;
