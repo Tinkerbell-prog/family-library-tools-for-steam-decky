@@ -151,6 +151,9 @@ export const STYLES = `
 .flt .side-link { font-size:12px; margin-top:2px; }
 .flt .hint { margin:2px 0 0; font-size:12px; color:var(--muted); }
 .flt .progress { display:flex; align-items:center; font-size:12px; }
+.flt .flt-deck-label { display:inline-flex; align-items:center; gap:8px; }
+.flt .flt-deck-icons { display:inline-flex; gap:2px; flex:none; }
+.flt .flt-deck-icon { width:1em; height:1em; flex:none; }
 .flt .pick-result { display:flex; flex-direction:column; gap:6px; margin-top:4px; padding-top:10px; border-top:1px solid var(--line); }
 .flt .pick-result img { width:100%; aspect-ratio:460/215; object-fit:cover; background:rgba(0,0,0,.3); }
 .flt .pick-title { color:#fff; font-size:15px; }

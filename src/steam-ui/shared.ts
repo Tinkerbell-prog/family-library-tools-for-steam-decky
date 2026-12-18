@@ -6,6 +6,8 @@ import { createFamilyClient, createSizeService, mapSharedApp } from '../core/ind
 import { createBackendAdapter } from './steam-http';
 import { findClientSession } from './session';
 import { loadSizeCache, sizeCacheSaver, clearSizeCache, dropClearedSizes } from './size-cache';
+import { loadDeckCache, saveDeckCache } from './deck-cache';
+import { createDeckCompatService } from './deck-compat';
 import { createBackground } from './background';
 import { createNewCount } from './new-count';
 import { getSettings, loadSettings, setSettingDefaults, type SavedSettings, type SettingDefaults } from './settings';
@@ -42,6 +44,11 @@ export function clearSavedSizes(): number {
 	sizeService = createSizeService({ http, onChange: saveSizes });
 	return count;
 }
+
+let deckService: ReturnType<typeof createDeckCompatService> | null = null;
+
+/** Steam Deck ratings, looked up many games at a time and saved for a week. */
+export const deckCompat = () => (deckService ??= createDeckCompatService({ http, initial: loadDeckCache(), onChange: saveDeckCache }));
 
 // "Since your last visit" and the new games count: dates per family group (Steam's newest
 // latest-copy date seen), never a list of games. lastVisit moves on when the "since your last

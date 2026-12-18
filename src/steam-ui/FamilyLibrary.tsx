@@ -23,15 +23,21 @@ import {
 	parseLoginValue,
 	ApiError, RateLimitedError, NotInFamilyError,
 	filterApps, sortApps, copySummary, ownerCounts, pickRandomApp, toCsv, formatSize, sizePrefetchOrder,
-	isNew, hasPlayed, byAvailability, needsCategories, multiplayerCandidates, newSince, seenMark,
+	isNew, hasPlayed, byAvailability, needsCategories, newSince, seenMark, matchesMultiplayer,
 } from '../core/index.js';
 import { clientSteamId, findClientSession, type Session } from './session';
-import { background, clearSavedSizes, family, newCount as newGamesCount, readLastVisit, sizes, writeLastOpened, writeLastVisit } from './shared';
+import { background, clearSavedSizes, deckCompat, family, newCount as newGamesCount, readLastVisit, sizes, writeLastOpened, writeLastVisit } from './shared';
 import { getSettings } from './settings';
 import { openExternal, openFolder, openStorePage, runGame } from './steam-links';
 import { SUPPORT_TEXT, SUPPORT_URL } from './support';
 import { MENU_STYLES, STYLES, TIP_STYLES } from './styles';
 import { LogoTile } from './logo';
+import { DECK_HINT, DECK_LABELS, DECK_ROWS, DeckLabel } from './deck-filter';
+import { matchesDeck, type DeckLevel } from './deck-compat';
+import {
+	installState, readSteamFilters, sameFilters, setSteamDeck, setSteamPlay, setSteamPlayer,
+	type PlayState, type PlayerMode, type SteamFilters,
+} from './library-filters';
 import { CheckRow, FilterBlock, RadioRow, SteamDialog, Tile, useSteamModal } from './gamepad-view';
 import { currentRequest, tabActions } from './navigation';
 import { keepFilters, keepOpened, keptPage } from './page-memory';
@@ -48,8 +54,8 @@ type FamilyLibraryData = {
 };
 type Mode = 'gte' | 'eq' | 'lte';
 type SortKey = 'copies' | 'name' | 'size' | 'added';
-type Played = 'any' | 'never' | 'played';
-type Players = 'multi' | 'coop' | 'onecopy';
+type Played = PlayState; // installed and ready only in Big Picture
+type Players = PlayerMode; // single only in Big Picture
 type Avail = 'ok' | 'no';
 type Action = { label: string; primary?: boolean; onClick: () => void };
 type View =
@@ -220,8 +226,11 @@ const MODE_OPTIONS = options<Mode>([
 	['eq', 'exactly'],
 	['lte', 'at most'],
 ]);
-// Multiplayer rows, from store categories. Like the owner list, each checked row adds its games.
+// Players rows, from store categories. On the desktop each checked row adds its games, like the
+// owner list; in Big Picture every checked row must match, like Steam's own filter. Single player
+// is only offered in Big Picture, where it follows Steam's.
 const PLAYER_ROWS: [Players, string, string][] = [
+	['single', 'Single player', 'Games you can play on your own.'],
 	['multi', 'Multiplayer', 'Any game you can play with others, on the same team or against each other.'],
 	['coop', 'Co-op', 'Play on the same team: online, on a LAN or on one screen.'],
 	[
@@ -231,11 +240,46 @@ const PLAYER_ROWS: [Players, string, string][] = [
 	],
 ];
 const AVAIL_LABELS: Record<Avail, string> = { ok: 'Can be borrowed', no: "Can't be borrowed" };
-const PLAYED_LABELS: Record<Exclude<Played, 'any'>, string> = { never: 'Never played by you', played: 'Played by you' };
+const PLAYED_LABELS: Record<Exclude<Played, 'any'>, string> = {
+	installed: 'Installed locally',
+	ready: 'Ready to play',
+	played: 'Played by you',
+	never: 'Never played by you',
+};
+// Steam's play state choices, as in its library filters (Big Picture), and the page's own.
+const PLAY_ROWS_GAMEPAD = ['installed', 'ready', 'played', 'never'] as const;
+const PLAY_ROWS = ['never', 'played'] as const;
+// A store category for single player; the rest come from the core's multiplayer filters.
+const SINGLE_PLAYER_CATEGORY = 2;
+const matchesPlayers = (cats: number[] | null | undefined, mode: Players) =>
+	mode === 'single' ? Array.isArray(cats) && cats.includes(SINGLE_PLAYER_CATEGORY) : matchesMultiplayer(cats, mode);
+const matchesPlay = (appid: number, play: Played) =>
+	play === 'installed' ? installState(appid).installed : play === 'ready' ? installState(appid).ready : true;
 const hours = (min: number) => `${Math.round(min / 6) / 10} h`;
 const day = (ms: number) => new Date(ms).toLocaleDateString();
 
 const supportReady = /^https:\/\//.test(SUPPORT_URL) && !SUPPORT_URL.includes('YOUR_');
+
+/**
+ * Steam's library filter choices while `enabled` (see library-filters.ts), kept current: read
+ * again every second and right after a change made here (call the returned refresh). Null when
+ * disabled or not available.
+ */
+function useSteamFilters(enabled: boolean): [SteamFilters | null, () => void] {
+	const [filters, setFilters] = useState<SteamFilters | null>(() => (enabled ? readSteamFilters() : null));
+	const refresh = () => {
+		const next = enabled ? readSteamFilters() : null;
+		setFilters((prev) => (sameFilters(prev, next) ? prev : next));
+	};
+	useEffect(() => {
+		refresh();
+		if (!enabled) return undefined;
+		const timer = setInterval(refresh, 1000);
+		return () => clearInterval(timer);
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [enabled]);
+	return [filters, refresh];
+}
 
 function Capsule({ appid, kind = 'capsule_184x69' }: { appid: number; kind?: string }) {
 	const [hidden, setHidden] = useState(false);
@@ -360,6 +404,10 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 	const [played, setPlayed] = useState<Played>(() => kept('played', 'any' as Played));
 	const [players, setPlayers] = useState<Set<Players>>(() => kept('players', new Set<Players>()));
 	const [avail, setAvail] = useState<Set<Avail>>(() => kept('avail', new Set(['ok'] as Avail[])));
+	const [deck, setDeck] = useState<DeckLevel>(() => kept('deck', 'all' as DeckLevel));
+	const [deckBusy, setDeckBusy] = useState(false);
+	const [deckProgress, setDeckProgress] = useState('');
+	const [deckBlocked, setDeckBlocked] = useState(false); // stopped by an error; tried again when the choice changes
 	// Since your last visit: the games, the mark to save once they're dismissed, and "Show them".
 	const [newIds, setNewIds] = useState<Set<number>>(new Set());
 	const [newMark, setNewMark] = useState<number | null>(null);
@@ -390,9 +438,10 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 	const gamepad = useGamepadUI();
 	const listLayout = useListLayout();
 	const tiles = embedded || (gamepad && !listLayout);
+	const [steamFilters, refreshSteam] = useSteamFilters(gamepad);
 	useEffect(() => {
-		keepFilters(embedded, seq, { mode, n, query, ownerSel, sortKey, sortDir, played, players, avail, onlyNew, sizeOn, sizeMax, allowUnknown });
-	}, [embedded, seq, mode, n, query, ownerSel, sortKey, sortDir, played, players, avail, onlyNew, sizeOn, sizeMax, allowUnknown]);
+		keepFilters(embedded, seq, { mode, n, query, ownerSel, sortKey, sortDir, played, players, avail, deck, onlyNew, sizeOn, sizeMax, allowUnknown });
+	}, [embedded, seq, mode, n, query, ownerSel, sortKey, sortDir, played, players, avail, deck, onlyNew, sizeOn, sizeMax, allowUnknown]);
 	useStoreTips(() => anchor.current?.parentElement, !gamepad);
 	const ringOutside = useRingInsideList(() => anchor.current?.parentElement, gamepad && !embedded);
 
@@ -555,11 +604,38 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 	// shows every game. Starts with only "Can be borrowed" checked, so the others are hidden.
 	const excluded: 'hide' | 'show' | 'only' = avail.size !== 1 ? 'show' : avail.has('ok') ? 'hide' : 'only';
 	const catsOf = (appid: number) => sizes().categoriesOf(appid);
+	// In Big Picture / Game Mode, Steam Deck compatibility, play state and players follow Steam's
+	// own library filters, shared with every library tab (see library-filters.ts), and like
+	// Steam's, every checked players row must match. Steam's filters are left out while showing
+	// only the new games, so none of them is hidden.
+	const following = gamepad && !onlyNew ? steamFilters : null;
+	const deckChoice: DeckLevel = following?.deck ?? deck;
+	const deckLevel: DeckLevel = gamepad && !onlyNew ? deckChoice : 'all';
+	const playChoice: Played = following?.play ?? played;
+	const playerChoice: Set<Players> = following?.players ?? players;
 	const filters = {
-		mode, n, query, ownerIds: ownerSel, played, excluded, multiplayer: players, catsOf,
+		mode, n, query, ownerIds: ownerSel, excluded, catsOf,
+		multiplayer: [...playerChoice].filter((m): m is Exclude<Players, 'single'> => m !== 'single'),
+		played: playChoice === 'played' || playChoice === 'never' ? playChoice : ('any' as const),
 		appids: onlyNew ? newIds : null,
 	};
-	const shown: FamilyApp[] = lib ? filterApps(lib.apps, filters) : [];
+	const playersMatch = (cats: number[] | null | undefined) =>
+		gamepad ? [...playerChoice].every((m) => matchesPlayers(cats, m)) : !filters.multiplayer.length || filters.multiplayer.some((m) => matchesMultiplayer(cats, m));
+	// The games a players filter shows, plus those it may show once their store categories are known.
+	const playerCandidates = (apps: FamilyApp[]) =>
+		filterApps(apps, { ...filters, multiplayer: 'any' }).filter((a: FamilyApp) => {
+			const cats = catsOf(a.appid);
+			return cats === undefined || playersMatch(cats);
+		});
+	const gamepadMatch = (a: FamilyApp) =>
+		matchesDeck(deckCompat().categoryOf(a.appid), deckLevel) &&
+		matchesPlay(a.appid, playChoice) &&
+		playersMatch(catsOf(a.appid));
+	const shown: FamilyApp[] = !lib
+		? []
+		: gamepad
+			? filterApps(lib.apps, { ...filters, multiplayer: 'any' }).filter(gamepadMatch)
+			: filterApps(lib.apps, filters);
 	const rows: FamilyApp[] = sortApps(shown, { key: sortKey, dir: sortDir, sizeOf: sizes().known });
 	const pool: FamilyApp[] = useMemo(() => (lib ? byAvailability(lib.apps, excluded) : []), [lib, excluded]);
 	const summary = useMemo(() => (lib ? copySummary(lib.apps, { excluded }) : null), [lib, excluded]);
@@ -572,7 +648,11 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 	// Multiplayer counts appear once every shown game's categories are known.
 	const playerCounts: Partial<Record<Players, number>> = needsCategories(pool, catsOf).length
 		? {}
-		: Object.fromEntries(PLAYER_ROWS.map(([v]) => [v, filterApps(pool, { excluded: 'show', multiplayer: v, catsOf }).length]));
+		: Object.fromEntries(PLAYER_ROWS.map(([v]) => [v, pool.filter((a) => matchesPlayers(catsOf(a.appid), v)).length]));
+	const playCount = (value: Exclude<Played, 'any'>) =>
+		value === 'played' ? playedCount : value === 'never' ? pool.length - playedCount : pool.filter((a) => matchesPlay(a.appid, value)).length;
+	const playerRows = gamepad ? PLAYER_ROWS : PLAYER_ROWS.filter(([v]) => v !== 'single');
+	const playRows = gamepad ? PLAY_ROWS_GAMEPAD : PLAY_ROWS;
 	const memberOrder = useMemo(
 		() => (lib ? lib.memberIds.slice().sort((a, b) => (lib.members[a] || a).localeCompare(lib.members[b] || b)) : []),
 		[lib],
@@ -606,28 +686,37 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 		return next;
 	};
 	function togglePlayers(value: Players, on: boolean) {
-		setPlayers((p) => toggleIn(p, value, on));
+		if (following) {
+			setSteamPlayer(value, on);
+			refreshSteam();
+		} else setPlayers((p) => toggleIn(p, value, on));
 		setCatBlocked(false);
 	}
 	const toggleAvail = (value: Avail, on: boolean) => setAvail((a) => toggleIn(a, value, on));
-	const togglePlayed = (value: Played, on: boolean) => setPlayed(on ? value : 'any');
+	function togglePlayed(value: Played, on: boolean) {
+		if (following) {
+			setSteamPlay(on ? value : 'any');
+			refreshSteam();
+		} else setPlayed(on ? value : 'any');
+	}
 
 	// Look up store categories for the games the other filters show, most copies first like the
 	// size lookups, one at a time through the size service (throttled and cached), while a
 	// multiplayer row is checked. The list fills in as they arrive.
-	const catState = useRef({ running: false, filters, lib });
-	catState.current.filters = filters;
+	const catState = useRef({ running: false, candidates: playerCandidates, any: false, lib });
+	catState.current.candidates = playerCandidates;
+	catState.current.any = playerChoice.size > 0;
 	catState.current.lib = lib;
 	const unknownCats = (): number[] => {
-		const { filters: f, lib: l } = catState.current;
-		if (!l || !f.multiplayer.size) return [];
-		const unknown = multiplayerCandidates(l.apps, f).filter((a: FamilyApp) => catsOf(a.appid) === undefined);
+		const { candidates, any, lib: l } = catState.current;
+		if (!l || !any) return [];
+		const unknown = candidates(l.apps).filter((a: FamilyApp) => catsOf(a.appid) === undefined);
 		return sortApps(unknown, { key: 'copies', dir: -1 }).map((a: FamilyApp) => a.appid);
 	};
 	// Runs after every render, like the extension's, so widening another filter picks up new games.
 	useEffect(() => {
 		const job = catState.current;
-		if (job.running || catBlocked || !players.size || !unknownCats().length) return;
+		if (job.running || catBlocked || !playerChoice.size || !unknownCats().length) return;
 		job.running = true;
 		setCatBusy(true);
 		const release = background.pageLookups();
@@ -658,6 +747,46 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 		})();
 	});
 
+	function chooseDeck(level: DeckLevel) {
+		if (following) {
+			setSteamDeck(level);
+			refreshSteam();
+		} else setDeck(level);
+		setDeckBlocked(false);
+	}
+
+	// Look up Steam Deck ratings for the whole family library once a rating is chosen, many games
+	// per request. Games show up as their ratings arrive.
+	const deckMissing = (): number[] => (lib && deckLevel !== 'all' ? deckCompat().missing(lib.apps.map((a) => a.appid)) : []);
+	useEffect(() => {
+		if (deckBusy || deckBlocked || !deckMissing().length) return;
+		setDeckBusy(true);
+		const todo = deckMissing();
+		setDeckProgress(`Checking ${todo.length.toLocaleString()} ${todo.length === 1 ? 'game' : 'games'}...`);
+		deckCompat()
+			.lookupMany(todo, {
+				cancelled: () => unmounted.current,
+				onProgress: (done, total) => {
+					if (unmounted.current) return;
+					setDeckProgress(`Checking ${(total - done).toLocaleString()} ${total - done === 1 ? 'game' : 'games'}...`);
+					refreshSizes();
+				},
+			})
+			.then(
+				() => !unmounted.current && setDeckProgress(''),
+				(e: any) => {
+					if (unmounted.current) return;
+					setDeckBlocked(true);
+					setDeckProgress(e?.message || String(e));
+				},
+			)
+			.finally(() => {
+				if (unmounted.current) return;
+				setDeckBusy(false);
+				refreshSizes();
+			});
+	});
+
 	// Show only the new games, clearing the other filters so none of them is hidden.
 	function toggleOnlyNew() {
 		if (!onlyNew) {
@@ -683,7 +812,7 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 		}
 		// Most copies first, whatever the table's sort (same order as the browser extension). With a
 		// multiplayer row checked, this includes games still waiting for their categories.
-		const todo: number[] = sizePrefetchOrder(lib ? multiplayerCandidates(lib.apps, filters) : [], sizes().known);
+		const todo: number[] = sizePrefetchOrder(lib ? playerCandidates(lib.apps) : [], sizes().known);
 		if (!todo.length) {
 			setSizeProgress('All shown sizes are loaded.');
 			return;
@@ -843,8 +972,8 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 	);
 	const playerFilters = (
 		<>
-			{PLAYER_ROWS.map(([value, label, tip]) => (
-				<Check key={value} checked={players.has(value)} onChange={(on) => togglePlayers(value, on)}>
+			{playerRows.map(([value, label, tip]) => (
+				<Check key={value} checked={playerChoice.has(value)} onChange={(on) => togglePlayers(value, on)}>
 					<Counted count={playerCounts[value]} tip={tip}>
 						{label}
 					</Counted>
@@ -863,11 +992,26 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 			<Counted count={value === 'ok' ? (lib?.apps.length ?? 0) - excludedCount : excludedCount}>{AVAIL_LABELS[value]}</Counted>
 		</Check>
 	));
-	const playedFilters = (['never', 'played'] as const).map((value) => (
-		<Check key={value} checked={played === value} onChange={(on) => togglePlayed(value, on)}>
-			<Counted count={value === 'played' ? playedCount : pool.length - playedCount}>{PLAYED_LABELS[value]}</Counted>
+	const playedFilters = playRows.map((value) => (
+		<Check key={value} checked={playChoice === value} onChange={(on) => togglePlayed(value, on)}>
+			<Counted count={playCount(value)}>{PLAYED_LABELS[value]}</Counted>
 		</Check>
 	));
+	const deckFilters = (
+		<>
+			{DECK_ROWS.filter((r) => r.level !== 'all').map((r) => (
+				<Check key={r.level} checked={deckChoice === r.level} onChange={(on) => chooseDeck(on ? r.level : 'all')}>
+					<DeckLabel level={r.level} />
+				</Check>
+			))}
+			{(deckBusy || deckProgress) && (
+				<div className="muted progress">
+					{deckBusy && <Spinner className="spinner" />}
+					{deckProgress}
+				</div>
+			)}
+		</>
+	);
 	const PLAYERS_HINT = "From each game's store page, checked as needed and saved with install sizes.";
 	const AVAIL_HINT = "Some games can't be borrowed: free to play games, and games whose publisher doesn't allow sharing.";
 	const newCount = newIds.size;
@@ -954,6 +1098,15 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 						</>
 					}
 				>
+					<FilterBlock title="Steam Deck compatibility">
+						{DECK_ROWS.map((r) => (
+							<RadioRow key={r.level} selected={deckChoice === r.level} onSelect={() => chooseDeck(r.level)} label={<DeckLabel level={r.level} />} />
+						))}
+						<div className="fd-hint">
+							{deckBusy && <Spinner className="spinner" />}
+							{deckProgress || DECK_HINT}
+						</div>
+					</FilterBlock>
 					<Focusable className="fd-rows" flow-children="column">
 						{chips.map((c) => (
 							<RadioRow
@@ -1013,10 +1166,10 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 						</FilterBlock>
 					)}
 					<FilterBlock title="Players">
-						{PLAYER_ROWS.map(([value, label]) => (
+						{playerRows.map(([value, label]) => (
 							<CheckRow
 								key={value}
-								checked={players.has(value)}
+								checked={playerChoice.has(value)}
 								onChange={(on) => togglePlayers(value, on)}
 								label={label}
 								count={playerCounts[value]}
@@ -1040,13 +1193,13 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 						<div className="fd-hint">{AVAIL_HINT}</div>
 					</FilterBlock>
 					<FilterBlock title="Play state">
-						{(['never', 'played'] as const).map((value) => (
+						{playRows.map((value) => (
 							<CheckRow
 								key={value}
-								checked={played === value}
+								checked={playChoice === value}
 								onChange={(on) => togglePlayed(value, on)}
 								label={PLAYED_LABELS[value]}
-								count={value === 'played' ? playedCount : pool.length - playedCount}
+								count={playCount(value)}
 							/>
 						))}
 					</FilterBlock>
@@ -1166,10 +1319,14 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 		query && `"${query}"`,
 		!(mode === 'gte' && n === 0) && `${MODE_OPTIONS.find((o) => o.data === mode)?.text} ${n} ${n === 1 ? 'copy' : 'copies'}`,
 		ownerSel && `owned by ${[...ownerSel].map((id) => lib?.members[id] || id).join(' or ')}`,
-		players.size > 0 && PLAYER_ROWS.filter(([v]) => players.has(v)).map(([, label]) => label.toLowerCase()).join(' or '),
+		playerChoice.size > 0 &&
+			PLAYER_ROWS.filter(([v]) => playerChoice.has(v))
+				.map(([, label]) => label.toLowerCase())
+				.join(gamepad ? ' and ' : ' or '),
 		excluded === 'only' && "can't be borrowed",
 		excluded === 'show' && "including games that can't be borrowed",
-		played !== 'any' && PLAYED_LABELS[played].toLowerCase(),
+		playChoice !== 'any' && PLAYED_LABELS[playChoice].toLowerCase(),
+		deckLevel !== 'all' && `Steam Deck: ${DECK_LABELS[deckLevel]}`,
 		onlyNew && 'new since your last visit',
 	].filter(Boolean);
 
@@ -1392,6 +1549,13 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 								{pickOptions}
 								{pickResult}
 							</Section>
+
+							{gamepad && (
+								<Section title="Steam Deck compatibility">
+									{deckFilters}
+									<p className="hint">{DECK_HINT}</p>
+								</Section>
+							)}
 
 							<Section title="Narrow by copies">{copiesFilters}</Section>
 
