@@ -64,6 +64,12 @@ export const PluginSettings = () => {
 				value={settings.newCount}
 				onChange={toggle('newCount')}
 			/>
+			<SettingToggle
+				label={`Use the list layout in ${HOST_TEXT.gamepadMode}`}
+				description="Shows the Family Library page as a detailed list with its filters beside it, as on the desktop, instead of game tiles like Steam's library."
+				value={settings.listLayout}
+				onChange={toggle('listLayout')}
+			/>
 		</>
 	);
 };

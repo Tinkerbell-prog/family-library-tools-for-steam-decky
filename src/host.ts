@@ -11,11 +11,12 @@ import {
 	DialogCheckbox,
 	Dropdown,
 	Field,
+	findModuleExport,
 	Focusable,
 	focusRingClasses,
 	Menu,
 	MenuItem,
-	ModalPosition,
+	ModalPosition as deckyModalPosition,
 	Navigation,
 	showContextMenu,
 	showModal,
@@ -24,6 +25,21 @@ import {
 	Toggle,
 } from '@decky/ui';
 import { PLUGIN_VERSION } from './config';
+
+// Steam's dialog frame: it places a dialog on screen and closes it with B or Esc. Decky's lookup can
+// return a different component on current Steam builds, which leaves an empty, stuck overlay. The
+// frame is the only component whose code names ModalPosition, so it is looked up that way, with
+// Decky's as the fallback.
+const ModalPosition: typeof deckyModalPosition = (() => {
+	try {
+		return (
+			findModuleExport((e: unknown) => typeof e === 'function' && Function.prototype.toString.call(e).includes('ModalPosition')) ??
+			deckyModalPosition
+		);
+	} catch {
+		return deckyModalPosition;
+	}
+})();
 
 export {
 	ConfirmModal,
@@ -51,6 +67,8 @@ export type { DialogButtonProps, ShowModalResult, TextFieldProps } from '@decky/
 export const HOST_TEXT = {
 	/** Where the settings live, after "Turn on <setting>". */
 	settingsPlace: 'in the Family Library Tools panel of the Quick Access menu',
+	/** The controller interface the page adapts to. */
+	gamepadMode: 'Game Mode',
 	/** Where the new games count shows. */
 	countPlaces: 'in the Family Library Tools panel of the Quick Access menu',
 };

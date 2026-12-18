@@ -37,6 +37,12 @@ export const STYLES = `
    scrolled to keeps part of the games around it in view, a sign that the list goes on. */
 .flt.gamepad:not(.embedded) { border-bottom:var(--basicui-footer-height, 42px) solid #000; }
 .flt.gamepad:not(.embedded) .body { scroll-padding:48px 0; }
+/* There the footer would sit just above Steam's bar, so it is left out. Its parts are elsewhere: the
+   unofficial notice beside the plugin's settings, Support this project in the page's Options menu,
+   and the version in the plugin list. */
+.flt.gamepad:not(.embedded) .footer { display:none; }
+/* Below the banner, the page's tiles sit on the dark background of Steam's own library tabs. */
+.flt.tiles:not(.embedded) .body { background:linear-gradient(#080c11, #0d1219); }
 .flt .muted { color:var(--muted); }
 .flt .spacer { flex:1; }
 
@@ -226,7 +232,8 @@ export const STYLES = `
 .flt .t-wide .t-head { position:absolute; left:0; top:18%; width:100%; height:auto; }
 .flt .t-noart { display:flex; align-items:center; justify-content:center; padding:16px; text-align:center;
   font-size:18px; color:#dcdedf; background:linear-gradient(#3d4450, #23262e); }
-.flt .t-copies { position:absolute; left:8px; bottom:8px; padding:2px 10px; border-radius:12px;
+/* Above the details shown over a focused tile, which leave room for it. */
+.flt .t-copies { position:absolute; z-index:1; left:8px; bottom:8px; padding:2px 10px; border-radius:12px;
   background:rgba(14,16,20,.85); color:#fff; font-size:13px; line-height:20px; }
 .flt .t-info { position:absolute; left:0; right:0; bottom:0; padding:32px 10px 38px; opacity:0;
   background:linear-gradient(rgba(0,0,0,0), rgba(0,0,0,.9) 30%); transition:opacity .15s ease-out; }
@@ -297,8 +304,12 @@ export const TIP_STYLES = `
 // padding from Steam's dialog containers, which this panel is not in; the class is repeated
 // so it outranks Steam's own button rule.
 export const PANEL_STYLES = `
-.flt-setting-row { display:flex; align-items:center; gap:16px; }
-.flt-setting-row > :last-child { margin-left:auto; flex:none; }
+/* A setting's name on the left and its switch at the right edge, as in Steam's own settings. Steam's
+   label box fits its text, so it is stretched to the full row for the switch to reach the edge. */
+:has(> .flt-setting-row) { flex-grow:1; min-width:0; }
+.flt-setting-row { display:flex; align-items:center; gap:16px; width:100%; }
+.flt-setting-row > :first-child { flex:1; min-width:0; }
+.flt-setting-row > :last-child { flex:none; }
 button.flt-open-btn.flt-open-btn { width:auto; min-width:0; max-width:100%; padding:6px 16px; line-height:20px; }
 `;
 

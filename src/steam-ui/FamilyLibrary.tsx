@@ -36,6 +36,7 @@ import { CheckRow, FilterBlock, RadioRow, SteamDialog, Tile, useSteamModal } fro
 import { currentRequest, tabActions } from './navigation';
 import { keepFilters, keepOpened, keptPage } from './page-memory';
 import { showSettingsDialog } from './plugin-settings';
+import { getStoredSettings, onSettingsChange } from './settings';
 
 type FamilyApp = import('../core/family-api.js').FamilyApp;
 type FamilyLibraryData = {
@@ -87,6 +88,14 @@ function useGamepadUI() {
 			reg?.unregister?.();
 		};
 	}, []);
+	return on;
+}
+
+// Whether the page uses the list layout with a controller (a setting). It follows changes made
+// while the page is open, for example from the settings dialog in its options menu.
+function useListLayout() {
+	const [on, setOn] = useState(() => getStoredSettings().listLayout);
+	useEffect(() => onSettingsChange(() => setOn(getStoredSettings().listLayout)), []);
 	return on;
 }
 
@@ -329,8 +338,9 @@ function TextLink({ onActivate, className, children }: { onActivate: () => void;
 }
 
 // initialQuery pre-fills the search (from the game right-click menu) and shows every copy count.
-// embedded: shown as a tab in Big Picture's library. It then looks like Steam's own library tabs: a
-// grid of game tiles, with filters on X, sorting on Y and everything else on the menu button.
+// embedded: shown as a tab in Big Picture's library. The tab, and the page with a controller unless
+// the list layout setting is on, look like Steam's own library tabs: a grid of game tiles, with
+// filters on X, sorting on Y and everything else on the menu button.
 export function FamilyLibrary({ initialQuery = '', embedded = false }: { initialQuery?: string; embedded?: boolean } = {}) {
 	// Coming back to the page (see page-memory.ts): its search, filters and sort as they were.
 	const [seq] = useState(() => currentRequest().seq); // the request this page was opened with
@@ -378,6 +388,8 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 	const supportTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	const unmounted = useRef(false);
 	const gamepad = useGamepadUI();
+	const listLayout = useListLayout();
+	const tiles = embedded || (gamepad && !listLayout);
 	useEffect(() => {
 		keepFilters(embedded, seq, { mode, n, query, ownerSel, sortKey, sortDir, played, players, avail, onlyNew, sizeOn, sizeMax, allowUnknown });
 	}, [embedded, seq, mode, n, query, ownerSel, sortKey, sortDir, played, players, avail, onlyNew, sizeOn, sizeMax, allowUnknown]);
@@ -929,7 +941,7 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 		</div>
 	);
 	useSteamModal(
-		embedded && filterOpen && !!lib,
+		tiles && filterOpen && !!lib,
 		(closeModal) =>
 			inDialog(
 				<SteamDialog
@@ -937,7 +949,7 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 					closeModal={closeModal}
 					description={
 						<>
-							Choose which family games this tab shows.{' '}
+							Choose which family games this {embedded ? 'tab' : 'page'} shows.{' '}
 							{rows.length.toLocaleString()} of {pool.length.toLocaleString()} games match.
 						</>
 					}
@@ -1045,7 +1057,7 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 		dialogParent,
 	);
 	useSteamModal(
-		embedded && pickOpen && !!lib,
+		(tiles || gamepad) && pickOpen && !!lib,
 		(closeModal) =>
 			inDialog(
 				<SteamDialog title="Pick a random game" closeModal={closeModal}>
@@ -1109,8 +1121,8 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 		if (lib) setFilterOpen(true);
 	};
 	// Once the library shows, move focus to a game instead of leaving it on whatever was focusable
-	// while it loaded: in the tab, every time it loads (or reloads); on the page, when coming back
-	// to it with a controller. Coming back, that is the game that was opened, if it is still listed.
+	// while it loaded: in the tab, every time it loads (or reloads); on the page, in either layout,
+	// when coming back to it with a controller. Coming back, that is the game that was opened, if it is still listed.
 	const backTo = useRef(restored ? { appid: restored.openedAppid } : null);
 	useEffect(() => {
 		if (view.kind !== 'library' || !lib) return undefined;
@@ -1119,14 +1131,14 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 			const appid = backTo.current?.appid ?? null;
 			backTo.current = null;
 			const root = anchor.current?.parentElement;
-			const games = embedded ? '.g-grid .tile' : '.results .result';
+			const games = tiles ? '.g-grid .tile' : '.results .result';
 			const opened = appid === null ? null : root?.querySelector<HTMLElement>(`${games}[data-appid="${appid}"]`);
 			(opened ?? root?.querySelector<HTMLElement>(games))?.focus();
 		});
 		return () => cancelAnimationFrame(frame);
-	}, [embedded, gamepad, view.kind, lib]);
+	}, [embedded, gamepad, tiles, view.kind, lib]);
 
-	const padButtons = embedded
+	const padButtons = tiles
 		? {
 			onSecondaryButton: openFilters,
 			onSecondaryActionDescription: 'Filter',
@@ -1135,7 +1147,11 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 			onMenuButton: (e: any) => showOptionsMenu(pressed(e)),
 			onMenuActionDescription: 'Options',
 		}
-		: {};
+		: gamepad
+			// The list has its own filters and sorting; the menu button still opens Options, where
+			// Settings can switch back to tiles.
+			? { onMenuButton: (e: any) => showOptionsMenu(pressed(e)), onMenuActionDescription: 'Options' }
+			: {};
 	// The tab's header sits outside this page, so it reaches these through tabActions.
 	useEffect(() => {
 		if (!embedded) return undefined;
@@ -1158,7 +1174,7 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 	].filter(Boolean);
 
 	return (
-		<Focusable className={['flt', gamepad && 'gamepad', embedded && 'embedded'].filter(Boolean).join(' ')} {...padButtons}>
+		<Focusable className={['flt', gamepad && 'gamepad', tiles && 'tiles', embedded && 'embedded'].filter(Boolean).join(' ')} {...padButtons}>
 			<style>{STYLES}</style>
 			{ringOutside && <style>{ringOutside}</style>}
 			<span ref={anchor} hidden />
@@ -1198,9 +1214,9 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 						)}
 						{view.tip && (
 							<p className="tip">
-								{embedded ? (
+								{tiles ? (
 									<>
-										Want this tab to open instantly? Press the menu button, choose <b>Settings</b> and turn on{' '}
+										Want this {embedded ? 'tab' : 'page'} to open instantly? Press the menu button, choose <b>Settings</b> and turn on{' '}
 										<b>Load my family library when Steam starts</b>.
 									</>
 								) : (
@@ -1243,7 +1259,7 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 					</section>
 				)}
 
-				{view.kind === 'library' && lib && embedded && (
+				{view.kind === 'library' && lib && tiles && (
 					<Focusable className="grid-view" flow-children="column">
 						<Focusable className="g-bar" flow-children="row">
 							<Button primary disabled={picking} onClick={startPick}>
@@ -1260,7 +1276,7 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 									{sizeProgress || exportMsg}
 								</span>
 							)}
-							{supportReady && (
+							{supportReady && embedded && (
 								<span className="g-support">
 									<TextLink onActivate={() => openSupport('header')}>Support this project</TextLink>
 									{supportNoteEl('header')}
@@ -1287,7 +1303,7 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 									latest={a.acquiredAt ? day(a.acquiredAt) : undefined}
 									played={a.playtimeMin! > 0 ? hours(a.playtimeMin!) : undefined}
 									reason={a.excluded ? a.excludeReason : null}
-									onOpen={(appid) => keepOpened(true, seq, appid)}
+									onOpen={(appid) => keepOpened(embedded, seq, appid)}
 								/>
 							))}
 						</Focusable>
@@ -1295,7 +1311,7 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 					</Focusable>
 				)}
 
-				{view.kind === 'library' && lib && !embedded && (
+				{view.kind === 'library' && lib && !tiles && (
 					<Focusable className="layout" flow-children="row">
 						<Focusable className="main" flow-children="column">
 							<Focusable className="searchbar" flow-children="row">
