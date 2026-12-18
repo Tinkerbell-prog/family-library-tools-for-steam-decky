@@ -35,7 +35,8 @@ export const STYLES = `
 /* The page with a controller (Big Picture, Game Mode): Steam's button bar covers the bottom of the
    window, so the list ends above it, on a solid strip behind the bar. A margin wherever a game is
    scrolled to keeps part of the games around it in view, a sign that the list goes on. */
-.flt.gamepad:not(.embedded) { border-bottom:var(--basicui-footer-height, 42px) solid #000; }
+.flt.gamepad:not(.embedded) { border-bottom:var(--basicui-footer-height, 42px) solid #000;
+  height:calc(100% - var(--flt-overhang, 0px)); }
 .flt.gamepad:not(.embedded) .body { scroll-padding:48px 0; }
 /* There the footer would sit just above Steam's bar, so it is left out. Its parts are elsewhere: the
    unofficial notice beside the plugin's settings, Support this project in the page's Options menu,

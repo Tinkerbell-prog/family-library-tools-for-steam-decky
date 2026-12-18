@@ -362,11 +362,39 @@ function Counted({ count, tip, children }: { count?: number; tip?: string; child
 }
 
 // A titled block in the sidebar, like the store's "Narrow by" sections. Clicking the title folds it.
+// Scroll the page's body just enough to show all of el, or as much as fits from its top. With a
+// controller, Steam's button bar covers the bottom of the window (the page's bottom border).
+function reveal(el: HTMLElement) {
+	const body = el.closest('.body');
+	const root = el.closest('.flt');
+	const win = el.ownerDocument.defaultView;
+	if (!body || !root || !win) return;
+	const r = el.getBoundingClientRect();
+	const b = body.getBoundingClientRect();
+	const bar = parseFloat(win.getComputedStyle(root).borderBottomWidth) || 0;
+	const by = Math.min(r.bottom - (Math.min(b.bottom, win.innerHeight - bar) - 16), r.top - (b.top + 16));
+	if (by > 0) body.scrollBy({ top: by, behavior: 'smooth' });
+}
+
 function Section({ title, startClosed, children }: { title: string; startClosed?: boolean; children: ReactNode }) {
 	const [open, setOpen] = useState(!startClosed);
+	const block = useRef<HTMLDivElement | null>(null);
+	const opened = useRef(false);
+	// A block opened here scrolls into view whole, like a menu opening.
+	useEffect(() => {
+		if (!open || !opened.current) return;
+		opened.current = false;
+		requestAnimationFrame(() => block.current && reveal(block.current));
+	}, [open]);
 	return (
-		<Focusable className={`side-block${open ? '' : ' closed'}`} flow-children="column">
-			<Focusable className="side-head" onActivate={() => setOpen((o) => !o)}>
+		<Focusable ref={block} className={`side-block${open ? '' : ' closed'}`} flow-children="column">
+			<Focusable
+				className="side-head"
+				onActivate={() => {
+					opened.current = !open;
+					setOpen(!open);
+				}}
+			>
 				{title}
 			</Focusable>
 			{open && <div className="side-body">{children}</div>}
@@ -442,6 +470,22 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 	const listLayout = useListLayout();
 	const tiles = embedded || (gamepad && !listLayout);
 	const [steamFilters, refreshSteam] = useSteamFilters(gamepad);
+	// With a controller the page fills the space it's given, ending above Steam's button bar. Some
+	// hosts give it more than the window shows (Decky's Game Mode), which would leave the end of the
+	// page under the bar, so the page is shortened by whatever reaches past the window.
+	useEffect(() => {
+		const root = anchor.current?.parentElement;
+		const space = root?.parentElement;
+		const win = root?.ownerDocument.defaultView;
+		if (!root || !space || !win || !gamepad || embedded) return undefined;
+		const fit = () => {
+			const over = Math.max(0, Math.round(space.getBoundingClientRect().bottom - win.innerHeight));
+			root.style.setProperty('--flt-overhang', `${over}px`);
+		};
+		fit();
+		win.addEventListener('resize', fit);
+		return () => win.removeEventListener('resize', fit);
+	}, [gamepad, embedded]);
 	useEffect(() => {
 		keepFilters(embedded, seq, { mode, n, query, ownerSel, sortKey, sortDir, played, players, avail, deck, onlyNew, sizeOn, sizeMax, allowUnknown });
 	}, [embedded, seq, mode, n, query, ownerSel, sortKey, sortDir, played, players, avail, deck, onlyNew, sizeOn, sizeMax, allowUnknown]);
