@@ -16,17 +16,14 @@ import { patchGameContextMenu } from './steam-ui/game-menu';
 import { startLibraryTab } from './steam-ui/library-tab';
 import { startStorePages } from './store-pages';
 
-// Game Mode's own button bar covers the bottom of the page, so the page's footer is hidden here.
-// Its parts are elsewhere on Decky: the unofficial notice in the Quick Access panel, Support this
-// project in the page's Options menu, and the version in Decky's plugin list.
-const PAGE_STYLES = '.flt-page footer.footer { display: none; }';
-
 const FamilyLibraryPage = () => {
 	const [req, setReq] = useState(currentRequest);
 	useEffect(() => onRequest(setReq), []);
 	return (
-		<div className="flt-page" style={{ height: '100%' }}>
-			<style>{PAGE_STYLES}</style>
+		// The shared styles size .flt-page and leave out the footer in Game Mode, where Steam's button
+		// bar covers it. Its parts are elsewhere on Decky: the unofficial notice in the Quick Access
+		// panel, Support this project in the page's Options menu, the version in Decky's plugin list.
+		<div className="flt-page">
 			<FamilyLibrary key={req.seq} initialQuery={req.query} />
 		</div>
 	);
