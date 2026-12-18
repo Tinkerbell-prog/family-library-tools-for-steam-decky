@@ -125,20 +125,26 @@ export const STYLES = `
 .flt .side-head:hover, .flt .side-head.gpfocus { color:#fff; }
 .flt .side-body { display:flex; flex-direction:column; gap:8px; padding:6px; border:1px solid #2f3b4a; border-top:none; }
 .flt .side-body > .cb + .cb { margin-top:-8px; }
-/* Steam's checkbox, restyled like the store's: a grey outlined square that turns white with a
-   blue tick, on a row that lights up blue. Steam's own spacing is removed so rows stay compact. */
+/* Steam's checkbox, restyled like the store's on the desktop: a grey outlined square that turns white
+   with a blue tick, on a row that lights up blue. With a controller it keeps Steam's own box and tick,
+   as in Big Picture's Library Filters. Steam's own spacing is removed so rows stay compact. */
 .flt .cb { padding:7px 8px; color:var(--text); cursor:pointer; }
 .flt .cb:hover { color:#fff; }
 .flt .cb.on { background:linear-gradient(90deg, #65bdf0, #437ea0); color:#fff; }
-.flt.flt .cb * { margin:0; padding:0; min-height:0; border-bottom:none; }
+.flt.flt:not(.gamepad) .cb *, .flt.flt.gamepad .cb *:not(.DialogCheckbox, .DialogCheckbox *) {
+  margin:0; padding:0; min-height:0; border-bottom:none; }
 .flt.flt .cb > * { display:flex; align-items:center; gap:10px; }
-.flt.flt .cb [class*="DialogCheckbox"]:not([class*="Container"]), .flt.flt .cb *:has(> svg) {
+/* The rating icons in the Steam Deck rows are svgs too, so they are left out of the checkbox rules. */
+.flt.flt:not(.gamepad) .cb [class*="DialogCheckbox"]:not([class*="Container"]),
+.flt.flt:not(.gamepad) .cb *:has(> svg:not(.flt-deck-icon)) {
   flex:none; width:14px; height:14px; padding:1px; border:1px solid #858c94; border-radius:2px; background:transparent;
   box-shadow:none; display:flex; align-items:center; justify-content:center; }
-.flt.flt .cb.on [class*="DialogCheckbox"]:not([class*="Container"]), .flt.flt .cb.on *:has(> svg) {
+.flt.flt:not(.gamepad) .cb.on [class*="DialogCheckbox"]:not([class*="Container"]),
+.flt.flt:not(.gamepad) .cb.on *:has(> svg:not(.flt-deck-icon)) {
   background:#fff; border-color:#fff; }
-.flt.flt .cb svg { width:100%; height:100%; color:#3d8bc9; }
-.flt.flt .cb:not(.on) svg { visibility:hidden; }
+.flt.flt:not(.gamepad) .cb svg:not(.flt-deck-icon) { width:100%; height:100%; color:#3d8bc9; }
+.flt.flt:not(.gamepad) .cb:not(.on) svg:not(.flt-deck-icon) { visibility:hidden; }
+.flt.flt.gamepad .cb .DialogCheckbox { flex:none; }
 .flt .cb-label { display:inline-flex; align-items:baseline; gap:8px; }
 .flt .cb .count { color:var(--dim); font-size:12px; }
 .flt .cb.on .count { color:#d8ecfb; }
@@ -151,9 +157,15 @@ export const STYLES = `
 .flt .side-link { font-size:12px; margin-top:2px; }
 .flt .hint { margin:2px 0 0; font-size:12px; color:var(--muted); }
 .flt .progress { display:flex; align-items:center; font-size:12px; }
-.flt .flt-deck-label { display:inline-flex; align-items:center; gap:8px; }
+.flt .flt-deck-label { display:flex; align-items:center; gap:8px; flex:1; min-width:0; }
+.flt .flt-deck-label > :first-child { flex:1; min-width:0; }
+/* Steam's label box fits its text, so it's stretched to the row, putting the Steam Deck icons at the right edge. */
+.flt.flt.gamepad .cb .DialogToggle_Label, .flt.flt.gamepad .cb .DialogToggle_Label > * { display:flex; flex:1; min-width:0; }
 .flt .flt-deck-icons { display:inline-flex; gap:2px; flex:none; }
 .flt .flt-deck-icon { width:1em; height:1em; flex:none; }
+.flt .flt-deck-verified { color:#59bf40; }
+.flt .flt-deck-playable { color:#ffc82c; }
+.flt .flt-deck-unknown, .flt .flt-deck-unsupported { color:#8f98a0; }
 .flt .pick-result { display:flex; flex-direction:column; gap:6px; margin-top:4px; padding-top:10px; border-top:1px solid var(--line); }
 .flt .pick-result img { width:100%; aspect-ratio:460/215; object-fit:cover; background:rgba(0,0,0,.3); }
 .flt .pick-title { color:#fff; font-size:15px; }
@@ -206,11 +218,12 @@ export const STYLES = `
 .flt.gamepad .side-head.gpfocus { background:#3d4450; }
 .flt.gamepad .side-body { border:none; background:rgba(35,38,46,.5); }
 .flt.gamepad .cb.on { background:transparent; color:#fff; }
-.flt.gamepad .cb.gpfocus, .flt.gamepad .cb:has(.gpfocus) { background:#3d4450; color:#fff; }
+/* The focused checkbox lights up its row. The row's padding sits on Steam's checkbox, which takes the
+   focus, so no rule has to look inside the row to find it. */
+.flt.flt.gamepad .cb { padding:0; }
+.flt.flt.flt.gamepad .cb > * { padding:7px 8px; }
+.flt.gamepad .cb > .gpfocus { background:#3d4450; color:#fff; }
 .flt.gamepad .cb .count, .flt.gamepad .cb.on .count { color:var(--muted); font-size:14px; }
-.flt.flt.gamepad .cb.on [class*="DialogCheckbox"]:not([class*="Container"]), .flt.flt.gamepad .cb.on *:has(> svg) {
-  background:#1a9fff; border-color:#1a9fff; }
-.flt.flt.gamepad .cb svg { color:#fff; }
 .flt.gamepad .panel { background:var(--block); }
 .flt.gamepad .r-tag { font-size:12px; line-height:18px; }
 .flt.gamepad .r-reason, .flt.gamepad .whats-new { font-size:14px; }
@@ -252,16 +265,18 @@ export const STYLES = `
 .flt .g-new { display:flex; align-items:center; gap:16px; margin:-8px 0 20px; padding:10px 14px; background:#23262e;
   border-left:3px solid #1a9fff; color:#dcdedf; font-size:15px; }
 
-/* The Big Picture tab's Filter and Pick dialogs, which Steam draws outside the page. They follow
-   Steam's own Library Filters dialog: a bordered panel, full-width choice rows that turn white when
-   focused, and dark blocks of checkboxes. */
+/* The Big Picture tab's Filter and Pick dialogs, which Steam draws outside the page. They use Steam's
+   own Library Filters classes when those are found (steam-classes.ts), so they look like Steam's and
+   follow themes. The fd- rules below are the fallback look for when they aren't, copied from Steam's:
+   a bordered panel, full-width choice rows that turn white when focused, and dark blocks of
+   checkboxes. Rules for our extras (counts, hints, icon size) apply either way. */
 .flt.flt-dialog { display:contents; }
 .flt-dialog .fd-scroll { width:660px; max-width:calc(100vw - 48px); margin:auto; position:relative; overflow-x:hidden;
   scroll-padding-top:80px; scroll-padding-bottom:60px; }
 .flt-dialog .fd-box { box-sizing:border-box; margin:24px 0; padding:calc(12px + 2.25vh) 2.8vw;
   background:#0e141b; border:2px solid #23262e; color:#dcdedf; }
-.flt-dialog .fd-title { color:#fff; font-family:"Motiva Sans", Helvetica, sans-serif; font-size:26px; font-weight:700;
-  line-height:34px; margin-bottom:8px; }
+.flt-dialog .fd-title { display:block; color:#fff; font-family:"Motiva Sans", Helvetica, sans-serif; font-size:26px;
+  font-weight:700; line-height:34px; margin-bottom:8px; }
 .flt-dialog .fd-desc { color:#b8bcbf; font-size:14px; margin-bottom:4px; padding-bottom:12px; }
 .flt-dialog .fd-body { display:flex; flex-direction:column; gap:16px; }
 .flt-dialog .fd-rows { display:flex; flex-direction:column; gap:2px; }
@@ -270,19 +285,28 @@ export const STYLES = `
 .flt-dialog .fd-radio.gpfocus { background:#fff; color:#0e141b; }
 .flt-dialog .fd-dot { flex:none; width:0; height:0; padding:8px; margin-right:16px; border-radius:8px; background:#0e141b;
   transition:background-color .2s, box-shadow .2s; }
-.flt-dialog .fd-radio.on .fd-dot { background:#fff; box-shadow:inset 0 0 0 4px #1a9fff; }
-.flt-dialog .fd-label { flex:1; min-width:0; overflow-wrap:anywhere; }
-.flt-dialog .fd-count { flex:none; margin-left:12px; color:#8b929a; font-size:14px; }
-.flt-dialog .fd-radio.gpfocus .fd-count, .flt-dialog .fd-check.gpfocuswithin .fd-count,
-.flt-dialog .fd-check.gpfocus .fd-count { color:#67707b; }
+.flt-dialog .fd-radio.on .fd-dot,
+/* Steam's own fill for the chosen row doesn't reach ours, so the dot is filled here either way. */
+.flt-dialog.flt-dialog [role="radio"][aria-checked="true"] > :first-child { background:#fff; box-shadow:inset 0 0 0 4px #1a9fff; }
+.flt-dialog .fd-rdesc { color:#8b929a; max-height:0; padding-right:24px; font-size:14px; overflow:hidden; }
+.flt-dialog .fd-radio.gpfocus .fd-rdesc { color:#67707b; }
+.flt-dialog .fd-radio.last .fd-rdesc { max-height:900px; }
+.flt-dialog .fd-icons { display:flex; align-items:center; column-gap:2px; margin-left:auto; margin-right:4px; }
+/* Excluded ratings, dimmed as in Steam's dialog. Always ours: Steam's rating icon styles override its own dim. */
+.flt.flt svg.flt-deck-icon.off, .flt-dialog.flt-dialog svg.flt-deck-icon.off { opacity:.05; }
 .flt-dialog .fd-block { box-sizing:border-box; display:flex; flex-direction:column; padding:12px 16px 16px;
   background:#23262e; transition:background-color .2s; }
-.flt-dialog .fd-block.gpfocuswithin { background:#3d4450; }
+.flt-dialog .fd-block.gpfocuswithin, .flt-dialog .fd-block.gpfocus { background:#3d4450; }
 .flt-dialog .fd-block-title { color:#fff; font-size:18px; font-weight:500; padding-bottom:8px; }
+.flt-dialog .fd-boxes { display:flex; flex-direction:column; }
 .flt-dialog .fd-check { box-sizing:border-box; display:flex; align-items:center; width:100%; padding:2px 12px; font-size:16px; }
 .flt-dialog .fd-check .DialogCheckbox_Container { flex:1; min-width:0; margin-bottom:0; }
 .flt-dialog .fd-check.gpfocuswithin, .flt-dialog .fd-check.gpfocus { background:#fff; color:#0e141b; }
 .flt-dialog .fd-check.gpfocuswithin .DialogToggle_Label { color:#0e141b; }
+.flt-dialog .fd-label { flex:1; min-width:0; overflow-wrap:anywhere; }
+.flt-dialog .fd-count { flex:none; margin-left:auto; padding-left:12px; color:#8b929a; font-size:14px; }
+.flt-dialog .gpfocus > .fd-count, .flt-dialog .gpfocuswithin > .fd-count { color:#67707b; }
+.flt-dialog .flt-deck-icon { width:20px; height:20px; }
 .flt-dialog .fd-action { padding:6px 12px; color:#8b929a; cursor:pointer; }
 .flt-dialog .fd-hint { padding:6px 12px 0; color:#8b929a; font-size:14px; }
 .flt-dialog .fd-hint .spinner { width:16px; height:16px; margin-right:8px; vertical-align:middle; }

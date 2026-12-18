@@ -32,13 +32,14 @@ import { openExternal, openFolder, openStorePage, runGame } from './steam-links'
 import { SUPPORT_TEXT, SUPPORT_URL } from './support';
 import { MENU_STYLES, STYLES, TIP_STYLES } from './styles';
 import { LogoTile } from './logo';
-import { DECK_HINT, DECK_LABELS, DECK_ROWS, DeckLabel } from './deck-filter';
+import { DECK_HINT, DECK_LABELS, DECK_ROWS, DeckIcons, DeckLabel } from './deck-filter';
 import { matchesDeck, type DeckLevel } from './deck-compat';
 import {
 	installState, readSteamFilters, sameFilters, setSteamDeck, setSteamPlay, setSteamPlayer,
 	type PlayState, type PlayerMode, type SteamFilters,
 } from './library-filters';
-import { CheckRow, FilterBlock, RadioRow, SteamDialog, Tile, useSteamModal } from './gamepad-view';
+import { steamClasses } from './steam-classes';
+import { CheckRow, FilterBlock, RadioGroup, RadioRow, SteamDialog, Tile, useSteamModal } from './gamepad-view';
 import { currentRequest, tabActions } from './navigation';
 import { keepFilters, keepOpened, keptPage } from './page-memory';
 import { showSettingsDialog } from './plugin-settings';
@@ -637,6 +638,48 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 			? filterApps(lib.apps, { ...filters, multiplayer: 'any' }).filter(gamepadMatch)
 			: filterApps(lib.apps, filters);
 	const rows: FamilyApp[] = sortApps(shown, { key: sortKey, dir: sortDir, sizeOf: sizes().known });
+	// Which games the list shows, and in what order. When the filters or sort change, the list and grid
+	// start over, so nothing jumps to wherever the last focused game moved to. Going back into the list
+	// with a controller lands on its first game; the grid keeps its place (below).
+	const listKey = [
+		mode,
+		n,
+		query,
+		[...(ownerSel ?? [])].sort().join(),
+		[...playerChoice].sort().join(),
+		[...avail].sort().join(),
+		playChoice,
+		deckLevel,
+		onlyNew,
+		sortKey,
+		sortDir,
+	].join('|');
+	const seenKey = useRef(listKey);
+	const toFirst = useRef(false);
+	useEffect(() => {
+		if (listKey === seenKey.current) return;
+		seenKey.current = listKey;
+		toFirst.current = true;
+	}, [listKey]);
+	// Tiles change behind the Filter dialog or Sort menu. As in Steam's library, focus then stays at the
+	// same place in the grid (the third tile stays the third), or the last tile if there are fewer now.
+	const tileAt = useRef<number | null>(null); // the focused tile's place, while focus is in the grid
+	const trackTile = (e: React.FocusEvent) => {
+		const tile = (e.target as HTMLElement).closest?.('.g-grid .tile');
+		tileAt.current = tile ? [...tile.parentElement!.children].indexOf(tile) : null;
+	};
+	useEffect(() => {
+		if (!tiles || filterOpen || !toFirst.current) return undefined;
+		toFirst.current = false;
+		const at = tileAt.current;
+		if (at === null) return undefined;
+		const frame = requestAnimationFrame(() => {
+			const all = anchor.current?.parentElement?.querySelectorAll<HTMLElement>('.g-grid .tile');
+			if (all?.length) all[Math.min(at, all.length - 1)].focus();
+		});
+		return () => cancelAnimationFrame(frame);
+	}, [tiles, filterOpen, listKey]);
+	const firstPreferred = { preferredFocus: true } as {};
 	const pool: FamilyApp[] = useMemo(() => (lib ? byAvailability(lib.apps, excluded) : []), [lib, excluded]);
 	const summary = useMemo(() => (lib ? copySummary(lib.apps, { excluded }) : null), [lib, excluded]);
 	const counts = useMemo<Record<string, number>>(
@@ -999,7 +1042,7 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 	));
 	const deckFilters = (
 		<>
-			{DECK_ROWS.filter((r) => r.level !== 'all').map((r) => (
+			{DECK_ROWS.map((r) => (
 				<Check key={r.level} checked={deckChoice === r.level} onChange={(on) => chooseDeck(on ? r.level : 'all')}>
 					<DeckLabel level={r.level} />
 				</Check>
@@ -1079,7 +1122,8 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 
 	// ------------------------------------------------------------------ Big Picture tab
 	const inDialog = (body: ReactNode, extra = '') => (
-		<div className={`flt gamepad flt-dialog${extra}`}>
+		// BasicUI is the class on Big Picture's own root, which Steam's dialog styles expect above them.
+		<div className={`flt gamepad flt-dialog${steamClasses() ? ' BasicUI' : ''}${extra}`}>
 			<style>{STYLES}</style>
 			{body}
 		</div>
@@ -1098,30 +1142,48 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 						</>
 					}
 				>
-					<FilterBlock title="Steam Deck compatibility">
+					<RadioGroup label="Steam Deck Compatibility:">
 						{DECK_ROWS.map((r) => (
-							<RadioRow key={r.level} selected={deckChoice === r.level} onSelect={() => chooseDeck(r.level)} label={<DeckLabel level={r.level} />} />
-						))}
-						<div className="fd-hint">
-							{deckBusy && <Spinner className="spinner" />}
-							{deckProgress || DECK_HINT}
-						</div>
-					</FilterBlock>
-					<Focusable className="fd-rows" flow-children="column">
-						{chips.map((c) => (
 							<RadioRow
+								key={r.level}
+								id={r.level}
+								selected={deckChoice === r.level}
+								onSelect={() => chooseDeck(r.level)}
+								label={r.label}
+								description={r.description}
+								end={<DeckIcons level={r.level} />}
+							/>
+						))}
+					</RadioGroup>
+					<div className="fd-hint">
+						{deckBusy && <Spinner className="spinner" />}
+						{deckProgress || DECK_HINT}
+					</div>
+					<FilterBlock title="Copies">
+						{chips.map((c) => (
+							<CheckRow
 								key={c.label}
-								selected={mode === c.mode && n === c.n}
-								onSelect={() => setFilter(c.mode, c.n)}
+								checked={mode === c.mode && n === c.n}
+								onChange={(on) => (on ? setFilter(c.mode, c.n) : setFilter('gte', 0))}
 								label={c.label}
 								count={c.value}
 							/>
 						))}
-					</Focusable>
-					<FilterBlock title="Search">
-						<div className="field search">
-							<TextField {...placeholder('Search games')} bShowClearAction value={query} onChange={(e) => setQuery(e.target.value)} />
-						</div>
+					</FilterBlock>
+					<FilterBlock title="Search" direct>
+						{/* Steam's clear button can't be reached with a controller, so X clears instead. Once
+						    focused, the box moves to the top of the dialog, clear of the on-screen keyboard. */}
+						<Focusable
+							className="field search"
+							onFocus={(e: React.FocusEvent<HTMLElement>) => {
+								const field = e.currentTarget;
+								requestAnimationFrame(() => field.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+							}}
+							onSecondaryButton={query ? () => setQuery('') : undefined}
+							onSecondaryActionDescription={query ? 'Clear' : undefined}
+						>
+							<TextField {...placeholder('Search games')} value={query} onChange={(e) => setQuery(e.target.value)} />
+						</Focusable>
 					</FilterBlock>
 					<FilterBlock title="Exact copy count">
 						<div className="custom-row">
@@ -1331,7 +1393,11 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 	].filter(Boolean);
 
 	return (
-		<Focusable className={['flt', gamepad && 'gamepad', tiles && 'tiles', embedded && 'embedded'].filter(Boolean).join(' ')} {...padButtons}>
+		<Focusable
+			className={['flt', gamepad && 'gamepad', tiles && 'tiles', embedded && 'embedded'].filter(Boolean).join(' ')}
+			onFocus={tiles ? trackTile : undefined}
+			{...padButtons}
+		>
 			<style>{STYLES}</style>
 			{ringOutside && <style>{ringOutside}</style>}
 			<span ref={anchor} hidden />
@@ -1447,10 +1513,11 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 								<Button onClick={dismissWhatsNew}>Dismiss</Button>
 							</Focusable>
 						)}
-						<Focusable className="g-grid" flow-children="grid">
-							{rows.map((a) => (
+						<Focusable key={listKey} className="g-grid" flow-children="grid">
+							{rows.map((a, i) => (
 								<Tile
 									key={a.appid}
+									first={i === 0}
 									appid={a.appid}
 									name={a.name}
 									copies={a.copies}
@@ -1504,12 +1571,13 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 								<Button onClick={exportCsv}>Export CSV</Button>
 							</Focusable>
 
-							<Focusable className="results" flow-children="column">
-								{rows.map((a) => {
+							<Focusable key={listKey} className="results" flow-children="column">
+								{rows.map((a, i) => {
 									const entry = sizes().known(a.appid);
 									return (
 										<Focusable
 											key={a.appid}
+											{...(i === 0 ? firstPreferred : {})}
 											className={`result${a.excluded ? ' excluded' : ''}`}
 											data-appid={a.appid}
 											onActivate={() => openGame(a.appid)}
@@ -1551,7 +1619,7 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 							</Section>
 
 							{gamepad && (
-								<Section title="Steam Deck compatibility">
+								<Section title="Steam Deck compatibility" startClosed>
 									{deckFilters}
 									<p className="hint">{DECK_HINT}</p>
 								</Section>

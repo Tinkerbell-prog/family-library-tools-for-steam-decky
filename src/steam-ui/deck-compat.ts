@@ -8,8 +8,8 @@ export type DeckCategory = 0 | 1 | 2 | 3;
 export type DeckEntry = { c: DeckCategory; t: number };
 export type DeckEntries = Record<string, DeckEntry>;
 /**
- * Like Steam's Library Filters: Verified only; Verified and Playable; Verified, Playable and
- * Untested (everything except Unsupported); All games.
+ * Like Steam's Library Filters: Verified Only; Verified and Playable; Verified, Playable, and
+ * Untested (everything except Unsupported); All Games.
  */
 export type DeckLevel = 'all' | 'untested' | 'playable' | 'verified';
 

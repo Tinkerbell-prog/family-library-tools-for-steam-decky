@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { DialogCheckbox, Focusable, ModalPosition, showModal, type ShowModalResult } from '../host';
 import { openLibraryApp } from './navigation';
+import { cx, steamClasses } from './steam-classes';
 
 const ART = 'https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps';
 
@@ -36,6 +37,7 @@ export function Tile({
 	played,
 	reason,
 	onOpen,
+	first,
 }: {
 	appid: number;
 	name: string;
@@ -47,9 +49,12 @@ export function Tile({
 	played?: string; // the signed-in user's playtime
 	reason?: string | null; // why it can't be borrowed
 	onOpen?: (appid: number) => void; // called before the game's library page opens
+	first?: boolean; // the grid's first tile, where the controller enters a fresh grid
 }) {
+	const preferred = first ? ({ preferredFocus: true } as {}) : {};
 	return (
 		<Focusable
+			{...preferred}
 			className={`tile${reason ? ' excluded' : ''}`}
 			data-appid={appid}
 			onActivate={() => {
@@ -76,7 +81,8 @@ export function Tile({
 }
 
 // A dialog laid out like Steam's own Library Filters dialog: a bordered panel with a large title
-// and a short description, closed with B or a click outside.
+// and a short description, closed with B or a click outside. It uses Steam's own classes and
+// structure when they can be found (see steam-classes.ts), so it looks the same and follows themes.
 // Rows at the top of a dialog scroll it all the way up when focused, so the title (which can't take
 // focus) comes back into view, as in Steam's own dialog.
 const ScrollToTop = createContext<() => void>(() => {});
@@ -95,16 +101,27 @@ export function SteamDialog({
 	const Position = ModalPosition as any;
 	const scroller = useRef<HTMLDivElement>(null);
 	const toTop = useCallback(() => scroller.current?.scrollTo({ top: 0, behavior: 'smooth' }), []);
+	const steam = steamClasses();
+	const c = steam?.compat;
+	const f = steam?.filter;
 	return (
 		<Position onEscKeypress={closeModal} padding="none">
 			<ScrollToTop.Provider value={toTop}>
-				<div className="fd-scroll" ref={scroller}>
-					<div role="dialog" className="fd-box">
-						<div className="fd-title">{title}</div>
-						{description && <div className="fd-desc">{description}</div>}
-						<Focusable className="fd-body" flow-children="column">
-							{children}
-						</Focusable>
+				<div className={cx('fd-scroll', c?.DialogWrapper)} ref={scroller}>
+					<div role="dialog" className={c ? c.CompatFilterDialog : 'fd-box'}>
+						<div role="heading" aria-level={2} className={c ? 'DialogHeader' : undefined}>
+							<span className={c ? c.CompatFilterDialogTitle : 'fd-title'}>{title}</span>
+						</div>
+						<div className={c ? cx('DialogBody', c.DialogBody) : undefined}>
+							{description && <div className={c ? c.CompatFilterDialogDescription : 'fd-desc'}>{description}</div>}
+							<div className={f?.Container}>
+								<div className={f?.Filters}>
+									<Focusable className={f ? f.FilterArea : 'fd-body'} flow-children="column">
+										{children}
+									</Focusable>
+								</div>
+							</div>
+						</div>
 					</div>
 				</div>
 			</ScrollToTop.Provider>
@@ -112,24 +129,126 @@ export function SteamDialog({
 	);
 }
 
-// One choice of several, as a full-width row like Steam's compatibility filter.
-export function RadioRow({ selected, onSelect, label, count }: { selected: boolean; onSelect: () => void; label: ReactNode; count?: number }) {
-	const scroll = { fnScrollIntoViewHandler: useContext(ScrollToTop) } as {};
+// Which row of a group of choices had focus last. Steam shows that row's description.
+const LastFocused = createContext<{ last: string | null; setLast: (key: string) => void }>({ last: null, setLast: () => {} });
+
+// A group of full-width choice rows, like Steam's Steam Deck compatibility filter, with an optional
+// label above it.
+export function RadioGroup({ label, children }: { label?: string; children: ReactNode }) {
+	const [last, setLast] = useState<string | null>(null);
+	const c = steamClasses()?.compat;
 	return (
-		<Focusable role="radio" aria-checked={selected} className={`fd-radio${selected ? ' on' : ''}`} noFocusRing onActivate={onSelect} {...scroll}>
-			<div className="fd-dot" />
-			<div className="fd-label">{label}</div>
+		<div className="fd-group">
+			{label && <div>{label}</div>}
+			<LastFocused.Provider value={{ last, setLast }}>
+				<Focusable className={c ? c.CompatFilterOptions : 'fd-rows'} flow-children="column" role="radiogroup">
+					{children}
+				</Focusable>
+			</LastFocused.Provider>
+		</div>
+	);
+}
+
+// One choice in a RadioGroup. Its description shows while it's the group's last focused row, and
+// `end` (icons) or `count` show at the right.
+export function RadioRow({
+	id,
+	selected,
+	onSelect,
+	label,
+	description,
+	end,
+	count,
+}: {
+	id: string;
+	selected: boolean;
+	onSelect: () => void;
+	label: ReactNode;
+	description?: ReactNode;
+	end?: ReactNode;
+	count?: number;
+}) {
+	const scroll = { fnScrollIntoViewHandler: useContext(ScrollToTop) } as {};
+	const { last, setLast } = useContext(LastFocused);
+	const c = steamClasses()?.compat;
+	const focused = last === id;
+	return (
+		<Focusable
+			role="radio"
+			aria-checked={selected}
+			className={c ? cx(c.CompatFilterDialogRow, selected && c.Active, focused && c.LastFocused) : cx('fd-radio', selected && 'on', focused && 'last')}
+			noFocusRing
+			onActivate={onSelect}
+			onFocus={() => setLast(id)}
+			{...scroll}
+		>
+			<div className={c ? c.RadioButton : 'fd-dot'} />
+			<div className="fd-label">
+				<div className={c?.CompatFilterLabel}>{label}</div>
+				{description && <div className={c ? c.CompatFilterDescription : 'fd-rdesc'}>{description}</div>}
+			</div>
+			{end && <div className={c ? c.CompatFilterDialogIcons : 'fd-icons'}>{end}</div>}
 			{count !== undefined && <div className="fd-count">{count.toLocaleString()}</div>}
 		</Focusable>
 	);
 }
 
-// A titled block of options, like the Players and Play state blocks in Steam's filters.
-export function FilterBlock({ title, children }: { title: string; children: ReactNode }) {
+// Steam's navigation props that the hosts' Focusable types don't list.
+type NavProps = { navRef?: { current: any }; childFocusDisabled?: boolean };
+
+// A titled block of options, like the Players and Play state blocks in Steam's filters. As in
+// Steam's dialog, the controller moves from block to block: A goes into a block to change its
+// options and B comes back out. `direct` blocks (a lone search box) skip that step.
+export function FilterBlock({ title, direct, children }: { title: string; direct?: boolean; children: ReactNode }) {
+	const [open, setOpen] = useState(false);
+	const block = useRef<any>(null);
+	const boxes = useRef<any>(null);
+	const boxesEl = useRef<HTMLDivElement>(null);
+	const f = steamClasses()?.filter;
+	const entered = direct || open;
+	useEffect(() => {
+		if (!open) return;
+		// Move into the block once its options can take focus.
+		if (boxes.current?.TakeFocus) boxes.current.TakeFocus();
+		else boxesEl.current?.querySelector<HTMLElement>('.Focusable')?.focus();
+	}, [open]);
+	const blockNav: NavProps = direct ? {} : { navRef: block, childFocusDisabled: !open };
+	const boxesNav: NavProps = { navRef: boxes };
 	return (
-		<Focusable className="fd-block" flow-children="column">
-			<div className="fd-block-title">{title}</div>
-			{children}
+		<Focusable
+			role={direct ? undefined : 'button'}
+			aria-label={title}
+			className={f ? f.FilterBucket : 'fd-block'}
+			flow-children="column"
+			noFocusRing
+			onActivate={direct ? undefined : () => setOpen(true)}
+			onOKActionDescription={entered ? undefined : 'Change'}
+			// Leaving the block with the controller closes it again.
+			onBlur={(e: React.FocusEvent<HTMLDivElement>) => {
+				if (open && !e.currentTarget.contains(e.relatedTarget as Node | null)) setOpen(false);
+			}}
+			{...(blockNav as {})}
+		>
+			<div className={f ? f.FilterBucketLabel : 'fd-block-title'}>{title}</div>
+			<Focusable
+				ref={boxesEl}
+				className={f ? f.FilterBucketBoxes : 'fd-boxes'}
+				flow-children="column"
+				onCancel={
+					direct
+						? undefined
+						: (e: CustomEvent) => {
+								e.stopPropagation();
+								setOpen(false);
+								if (block.current?.TakeFocus) block.current.TakeFocus();
+								else boxesEl.current?.parentElement?.focus();
+							}
+				}
+				onCancelActionDescription={direct ? undefined : 'Back'}
+				{...(boxesNav as {})}
+			>
+				{children}
+			</Focusable>
 		</Focusable>
 	);
 }
@@ -148,9 +267,21 @@ export function CheckRow({
 	label: ReactNode;
 	count?: number;
 }) {
+	const f = steamClasses()?.filter;
+	// As in Steam's filters, the whole row lights up when focused, so the checkbox draws no focus ring.
+	const noRing = { noFocusRing: true } as {};
 	return (
-		<Focusable className="fd-check">
-			<DialogCheckbox controlled checked={checked} disabled={disabled} onChange={onChange} label={label} bottomSeparator="none" />
+		<Focusable className={f ? cx(f.Row, f.NotMoving) : 'fd-check'}>
+			<DialogCheckbox
+				{...noRing}
+				controlled
+				checked={checked}
+				disabled={disabled}
+				onChange={onChange}
+				label={label}
+				bottomSeparator="none"
+				className={f?.Checkbox}
+			/>
 			{count !== undefined && <div className="fd-count">{count.toLocaleString()}</div>}
 		</Focusable>
 	);
