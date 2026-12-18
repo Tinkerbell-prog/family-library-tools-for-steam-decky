@@ -36,7 +36,7 @@ import { DECK_HINT, DECK_LABELS, DECK_ROWS, DeckIcons, DeckLabel } from './deck-
 import { matchesDeck, type DeckLevel } from './deck-compat';
 import {
 	installState, readSteamFilters, sameFilters, setSteamDeck, setSteamPlay, setSteamPlayer,
-	type PlayState, type PlayerMode, type SteamFilters,
+	PLAY_OPPOSITE, type PlayState, type PlayerMode, type SteamFilters,
 } from './library-filters';
 import { steamClasses } from './steam-classes';
 import { CheckRow, FilterBlock, RadioGroup, RadioRow, SteamDialog, Tile, useSteamModal } from './gamepad-view';
@@ -241,7 +241,7 @@ const PLAYER_ROWS: [Players, string, string][] = [
 	],
 ];
 const AVAIL_LABELS: Record<Avail, string> = { ok: 'Can be borrowed', no: "Can't be borrowed" };
-const PLAYED_LABELS: Record<Exclude<Played, 'any'>, string> = {
+const PLAYED_LABELS: Record<Played, string> = {
 	installed: 'Installed locally',
 	ready: 'Ready to play',
 	played: 'Played by you',
@@ -256,6 +256,8 @@ const matchesPlayers = (cats: number[] | null | undefined, mode: Players) =>
 	mode === 'single' ? Array.isArray(cats) && cats.includes(SINGLE_PLAYER_CATEGORY) : matchesMultiplayer(cats, mode);
 const matchesPlay = (appid: number, play: Played) =>
 	play === 'installed' ? installState(appid).installed : play === 'ready' ? installState(appid).ready : true;
+// The core filters on played and never played; installed and ready to play are checked here.
+const corePlayed = (play: Set<Played>) => (play.has('played') ? 'played' : play.has('never') ? 'never' : 'any') as 'played' | 'never' | 'any';
 const hours = (min: number) => `${Math.round(min / 6) / 10} h`;
 const day = (ms: number) => new Date(ms).toLocaleDateString();
 
@@ -402,7 +404,7 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 	const [ownerSel, setOwnerSel] = useState<Set<string> | null>(() => kept('ownerSel', null as Set<string> | null));
 	const [sortKey, setSortKey] = useState<SortKey>(() => kept('sortKey', 'copies' as SortKey));
 	const [sortDir, setSortDir] = useState<1 | -1>(() => kept('sortDir', -1 as 1 | -1));
-	const [played, setPlayed] = useState<Played>(() => kept('played', 'any' as Played));
+	const [played, setPlayed] = useState<Set<Played>>(() => kept('played', new Set<Played>()));
 	const [players, setPlayers] = useState<Set<Players>>(() => kept('players', new Set<Players>()));
 	const [avail, setAvail] = useState<Set<Avail>>(() => kept('avail', new Set(['ok'] as Avail[])));
 	const [deck, setDeck] = useState<DeckLevel>(() => kept('deck', 'all' as DeckLevel));
@@ -612,12 +614,12 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 	const following = gamepad && !onlyNew ? steamFilters : null;
 	const deckChoice: DeckLevel = following?.deck ?? deck;
 	const deckLevel: DeckLevel = gamepad && !onlyNew ? deckChoice : 'all';
-	const playChoice: Played = following?.play ?? played;
+	const playChoice: Set<Played> = following?.play ?? played;
 	const playerChoice: Set<Players> = following?.players ?? players;
 	const filters = {
 		mode, n, query, ownerIds: ownerSel, excluded, catsOf,
 		multiplayer: [...playerChoice].filter((m): m is Exclude<Players, 'single'> => m !== 'single'),
-		played: playChoice === 'played' || playChoice === 'never' ? playChoice : ('any' as const),
+		played: corePlayed(playChoice),
 		appids: onlyNew ? newIds : null,
 	};
 	const playersMatch = (cats: number[] | null | undefined) =>
@@ -630,7 +632,7 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 		});
 	const gamepadMatch = (a: FamilyApp) =>
 		matchesDeck(deckCompat().categoryOf(a.appid), deckLevel) &&
-		matchesPlay(a.appid, playChoice) &&
+		[...playChoice].every((p) => matchesPlay(a.appid, p)) &&
 		playersMatch(catsOf(a.appid));
 	const shown: FamilyApp[] = !lib
 		? []
@@ -648,7 +650,7 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 		[...(ownerSel ?? [])].sort().join(),
 		[...playerChoice].sort().join(),
 		[...avail].sort().join(),
-		playChoice,
+		[...playChoice].sort().join(),
 		deckLevel,
 		onlyNew,
 		sortKey,
@@ -692,7 +694,7 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 	const playerCounts: Partial<Record<Players, number>> = needsCategories(pool, catsOf).length
 		? {}
 		: Object.fromEntries(PLAYER_ROWS.map(([v]) => [v, pool.filter((a) => matchesPlayers(catsOf(a.appid), v)).length]));
-	const playCount = (value: Exclude<Played, 'any'>) =>
+	const playCount = (value: Played) =>
 		value === 'played' ? playedCount : value === 'never' ? pool.length - playedCount : pool.filter((a) => matchesPlay(a.appid, value)).length;
 	const playerRows = gamepad ? PLAYER_ROWS : PLAYER_ROWS.filter(([v]) => v !== 'single');
 	const playRows = gamepad ? PLAY_ROWS_GAMEPAD : PLAY_ROWS;
@@ -736,11 +738,18 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 		setCatBlocked(false);
 	}
 	const toggleAvail = (value: Avail, on: boolean) => setAvail((a) => toggleIn(a, value, on));
+	// Checking a play state unchecks the one it rules out (played and never played, installed and
+	// ready to play), as in Steam's filters; the rest combine.
 	function togglePlayed(value: Played, on: boolean) {
 		if (following) {
-			setSteamPlay(on ? value : 'any');
+			setSteamPlay(value, on);
 			refreshSteam();
-		} else setPlayed(on ? value : 'any');
+		} else
+			setPlayed((p) => {
+				const next = toggleIn(p, value, on);
+				if (on) next.delete(PLAY_OPPOSITE[value]);
+				return next;
+			});
 	}
 
 	// Look up store categories for the games the other filters show, most copies first like the
@@ -836,7 +845,7 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 			setFilter('gte', 0);
 			setQuery('');
 			setOwnerSel(null);
-			setPlayed('any');
+			setPlayed(new Set());
 			setPlayers(new Set());
 			setAvail(new Set(['ok'] as Avail[]));
 		}
@@ -1036,7 +1045,7 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 		</Check>
 	));
 	const playedFilters = playRows.map((value) => (
-		<Check key={value} checked={playChoice === value} onChange={(on) => togglePlayed(value, on)}>
+		<Check key={value} checked={playChoice.has(value)} onChange={(on) => togglePlayed(value, on)}>
 			<Counted count={playCount(value)}>{PLAYED_LABELS[value]}</Counted>
 		</Check>
 	));
@@ -1258,7 +1267,7 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 						{playRows.map((value) => (
 							<CheckRow
 								key={value}
-								checked={playChoice === value}
+								checked={playChoice.has(value)}
 								onChange={(on) => togglePlayed(value, on)}
 								label={PLAYED_LABELS[value]}
 								count={playCount(value)}
@@ -1387,7 +1396,11 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 				.join(gamepad ? ' and ' : ' or '),
 		excluded === 'only' && "can't be borrowed",
 		excluded === 'show' && "including games that can't be borrowed",
-		playChoice !== 'any' && PLAYED_LABELS[playChoice].toLowerCase(),
+		playChoice.size > 0 &&
+			playRows
+				.filter((v) => playChoice.has(v))
+				.map((v) => PLAYED_LABELS[v].toLowerCase())
+				.join(' and '),
 		deckLevel !== 'all' && `Steam Deck: ${DECK_LABELS[deckLevel]}`,
 		onlyNew && 'new since your last visit',
 	].filter(Boolean);
