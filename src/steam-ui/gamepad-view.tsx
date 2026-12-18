@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { DialogCheckbox, Focusable, ModalPosition, showModal, type ShowModalResult } from '../host';
 import { openLibraryApp } from './navigation';
-import { cx, steamClasses } from './steam-classes';
+import { cx, steamClasses, tileClasses } from './steam-classes';
 
 const ART = 'https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps';
 
@@ -25,7 +25,21 @@ function Poster({ appid, name }: { appid: number; name: string }) {
 	return <div className="t-art t-noart">{name}</div>;
 }
 
+// Steam's glow behind a focused or hovered tile: a blurred copy of the cover, drawn by Steam's own
+// styles when it follows the tile. Games without tall art get none.
+function Glow({ appid, className, image }: { appid: number; className: string; image: string }) {
+	const [art, setArt] = useState(true);
+	if (!art) return null;
+	return (
+		<div className={className}>
+			<img className={image} loading="lazy" alt="" src={`${ART}/${appid}/library_600x900.jpg`} onError={() => setArt(false)} />
+		</div>
+	);
+}
+
 // A game tile. The details show over the art when the tile is focused, like Steam's own tiles.
+// With Steam's tile classes (steam-classes.ts) it is laid out like Steam's: the tile, then its glow,
+// in one grid cell, so Steam's styles and themes give it the same focus lift, shine and glow.
 export function Tile({
 	appid,
 	name,
@@ -52,10 +66,11 @@ export function Tile({
 	first?: boolean; // the grid's first tile, where the controller enters a fresh grid
 }) {
 	const preferred = first ? ({ preferredFocus: true } as {}) : {};
-	return (
+	const steam = tileClasses();
+	const tile = (
 		<Focusable
 			{...preferred}
-			className={`tile${reason ? ' excluded' : ''}`}
+			className={cx('tile', reason && 'excluded', steam && 'steam', steam?.box)}
 			data-appid={appid}
 			onActivate={() => {
 				onOpen?.(appid);
@@ -77,6 +92,13 @@ export function Tile({
 				{size && size !== '?' && <div className="t-size">About {size}</div>}
 			</div>
 		</Focusable>
+	);
+	if (!steam) return tile;
+	return (
+		<div className={cx('t-cell', steam.cell)}>
+			{tile}
+			<Glow appid={appid} className={steam.glow} image={steam.image} />
+		</div>
 	);
 }
 

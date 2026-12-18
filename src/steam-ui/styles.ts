@@ -238,12 +238,17 @@ export const STYLES = `
 .flt .g-summary { color:var(--muted); font-size:15px; min-width:0; overflow-wrap:anywhere; }
 /* Steam's own code sets its grid's sizes on the element, so they are copied here (Steam Deck,
    2026-12): fixed 172px columns spread across the row, 42px between rows. Focus motion and shadow
-   are Steam's too. */
-.flt .g-grid { display:grid; grid-template-columns:repeat(auto-fill, 172px); justify-content:space-between;
-  gap:42px 16px; padding:0 8px; }
-.flt .tile { position:relative; aspect-ratio:2/3; overflow:hidden; background:#23262e; cursor:pointer;
-  transition:transform .3s cubic-bezier(.16,.86,.43,.99), box-shadow .3s cubic-bezier(.16,.86,.43,.99); }
-.flt .tile:hover, .flt .tile.gpfocus { transform:scale(1.04); z-index:1; box-shadow:0 16px 24px rgba(0,0,0,.5); }
+   are Steam's too. The grid is its own stacking layer, so the glow Steam draws behind a focused tile
+   (z-index -99) stays above the page background. */
+.flt .g-grid { display:grid; grid-template-columns:repeat(auto-fill, 172px); grid-auto-rows:258px;
+  justify-content:space-between; gap:42px 16px; padding:0 8px; isolation:isolate; }
+.flt .t-cell { position:relative; }
+.flt .tile { position:relative; aspect-ratio:2/3; overflow:hidden; background:#23262e; cursor:pointer; }
+/* Our own focus motion, for when Steam's tile classes aren't found (with them, Steam's styles move,
+   light and shade the tile). */
+.flt .tile:not(.steam) { transition:transform .3s cubic-bezier(.16,.86,.43,.99), box-shadow .3s cubic-bezier(.16,.86,.43,.99); }
+.flt .tile:not(.steam):hover, .flt .tile:not(.steam).gpfocus { transform:scale(1.04); z-index:1;
+  box-shadow:0 16px 24px rgba(0,0,0,.5); }
 .flt .t-art { display:block; width:100%; height:100%; object-fit:cover; }
 /* No tall art: the wide header art near the top, over a blurred copy that fills the tile. */
 .flt .t-wide { position:relative; overflow:hidden; background:#23262e; }

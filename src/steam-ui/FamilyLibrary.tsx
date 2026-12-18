@@ -38,7 +38,7 @@ import {
 	installState, readSteamFilters, sameFilters, setSteamDeck, setSteamPlay, setSteamPlayer,
 	PLAY_OPPOSITE, type PlayState, type PlayerMode, type SteamFilters,
 } from './library-filters';
-import { steamClasses } from './steam-classes';
+import { cx, steamClasses, tileClasses } from './steam-classes';
 import { CheckRow, FilterBlock, RadioGroup, RadioRow, SteamDialog, Tile, useSteamModal } from './gamepad-view';
 import { currentRequest, tabActions } from './navigation';
 import { keepFilters, keepOpened, keptPage } from './page-memory';
@@ -712,7 +712,8 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 	const tileAt = useRef<number | null>(null); // the focused tile's place, while focus is in the grid
 	const trackTile = (e: React.FocusEvent) => {
 		const tile = (e.target as HTMLElement).closest?.('.g-grid .tile');
-		tileAt.current = tile ? [...tile.parentElement!.children].indexOf(tile) : null;
+		const grid = tile?.closest('.g-grid');
+		tileAt.current = tile && grid ? [...grid.querySelectorAll('.tile')].indexOf(tile) : null;
 	};
 	useEffect(() => {
 		if (!tiles || filterOpen || !toFirst.current) return undefined;
@@ -1570,7 +1571,7 @@ export function FamilyLibrary({ initialQuery = '', embedded = false }: { initial
 								<Button onClick={dismissWhatsNew}>Dismiss</Button>
 							</Focusable>
 						)}
-						<Focusable key={listKey} className="g-grid" flow-children="grid">
+						<Focusable key={listKey} className={cx('g-grid', tileClasses()?.grid)} flow-children="grid">
 							{rows.map((a, i) => (
 								<Tile
 									key={a.appid}
