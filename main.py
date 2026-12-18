@@ -162,24 +162,26 @@ async def _read_cookies(hosts):
     from aiohttp import ClientSession, ClientTimeout
 
     async with ClientSession(timeout=ClientTimeout(total=CDP_TIMEOUT_S * 3)) as session:
-        # The whole browser's cookie store first, then one page's view of the Steam hosts.
+        # First one page's view of only the Steam hosts' cookies. The whole browser's cookie store is
+        # read only if that fails or lacks the login cookie (the caller keeps only that cookie).
         try:
-            async with session.get(f"{CDP_BASE}/json/version") as res:
-                browser = (await res.json(content_type=None)).get("webSocketDebuggerUrl")
-            if browser:
-                result = await _cdp_call(session, browser, "Storage.getCookies", {})
-                if isinstance(result.get("cookies"), list):
-                    return result["cookies"]
+            async with session.get(f"{CDP_BASE}/json") as res:
+                tabs = await res.json(content_type=None)
+            tabs = [t for t in tabs if isinstance(t, dict) and t.get("webSocketDebuggerUrl")]
+            tabs.sort(key=lambda t: t.get("title") != "SharedJSContext")
+            if tabs:
+                urls = [f"https://{h}/" for h in sorted(hosts)]
+                result = await _cdp_call(session, tabs[0]["webSocketDebuggerUrl"], "Network.getCookies", {"urls": urls})
+                cookies = result.get("cookies")
+                if login_cookies(cookies, hosts):
+                    return cookies
         except Exception:
             pass
-        async with session.get(f"{CDP_BASE}/json") as res:
-            tabs = await res.json(content_type=None)
-        tabs = [t for t in tabs if isinstance(t, dict) and t.get("webSocketDebuggerUrl")]
-        tabs.sort(key=lambda t: t.get("title") != "SharedJSContext")
-        if not tabs:
+        async with session.get(f"{CDP_BASE}/json/version") as res:
+            browser = (await res.json(content_type=None)).get("webSocketDebuggerUrl")
+        if not browser:
             return []
-        urls = [f"https://{h}/" for h in sorted(hosts)]
-        result = await _cdp_call(session, tabs[0]["webSocketDebuggerUrl"], "Network.getCookies", {"urls": urls})
+        result = await _cdp_call(session, browser, "Storage.getCookies", {})
         return result.get("cookies") or []
 
 
