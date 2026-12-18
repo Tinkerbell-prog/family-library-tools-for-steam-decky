@@ -236,11 +236,14 @@ export const STYLES = `
 .flt .g-bar { display:flex; align-items:center; gap:16px; margin-bottom:20px; }
 .flt .g-support { flex:none; font-size:15px; }
 .flt .g-summary { color:var(--muted); font-size:15px; min-width:0; overflow-wrap:anywhere; }
-.flt .g-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:28px 24px; }
-.flt .tile { position:relative; aspect-ratio:2/3; overflow:hidden; border-radius:2px; background:#23262e; cursor:pointer;
-  transition:transform .15s ease-out, box-shadow .15s ease-out; }
-.flt .tile:hover, .flt .tile.gpfocus { transform:scale(1.04); z-index:1;
-  box-shadow:0 0 0 2px rgba(255,255,255,.85), 0 10px 28px rgba(0,0,0,.6); }
+/* Steam's own code sets its grid's sizes on the element, so they are copied here (Steam Deck,
+   2026-12): fixed 172px columns spread across the row, 42px between rows. Focus motion and shadow
+   are Steam's too. */
+.flt .g-grid { display:grid; grid-template-columns:repeat(auto-fill, 172px); justify-content:space-between;
+  gap:42px 16px; padding:0 8px; }
+.flt .tile { position:relative; aspect-ratio:2/3; overflow:hidden; background:#23262e; cursor:pointer;
+  transition:transform .3s cubic-bezier(.16,.86,.43,.99), box-shadow .3s cubic-bezier(.16,.86,.43,.99); }
+.flt .tile:hover, .flt .tile.gpfocus { transform:scale(1.04); z-index:1; box-shadow:0 16px 24px rgba(0,0,0,.5); }
 .flt .t-art { display:block; width:100%; height:100%; object-fit:cover; }
 /* No tall art: the wide header art near the top, over a blurred copy that fills the tile. */
 .flt .t-wide { position:relative; overflow:hidden; background:#23262e; }
